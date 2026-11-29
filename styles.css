@@ -318,3 +318,8 @@ html,body{margin:0}
 .spot:has(.deco) .spf{padding-right:clamp(96px,7.6vw,150px)}
 .tvtop .ldr0{margin:0;grid-column:1/-1;font-size:clamp(15px,1.15vw,22px);color:rgba(255,240,230,.6)}
 @keyframes decoBeat{0%,40%,100%{transform:scale(1)}10%{transform:scale(1.07)}20%{transform:scale(1)}30%{transform:scale(1.04)}}
+/* 15-minute booking: four slots per hour on the day view */
+.tl .slot.q1,.tl .slot.q2,.tl .slot.q3{border-top:1px dashed color-mix(in srgb,var(--ln) 55%,transparent)}
+.tl .tlc>.appt{min-height:0;flex:1}
+/* TV: start time on a card when one column mixes times (e.g. 7:15 and 7:45) */
+.tv .cc .tm{position:absolute;top:clamp(8px,.8vw,14px);right:clamp(10px,1vw,18px);font-size:clamp(14px,1.1vw,22px);font-weight:600;color:rgba(255,240,230,.7);font-variant-numeric:tabular-nums}

@@ -9,7 +9,10 @@ const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const parse=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
 const addDays=(d,n)=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()+n);return x};
 const satOf=d=>addDays(d,-((d.getDay()+1)%7));
-const hh=h=>(h%12||12)+':00 '+(h<12?'AM':'PM');
+const hh=h=>{const H=Math.floor(h),m=Math.round((h-H)*60);return(H%12||12)+':'+pad(m)+' '+(H<12?'AM':'PM')};
+// Short TV label: 7 PM, 7:15 PM
+const hs=h=>hh(h).replace(':00 ',' ');
+const QS=[0,.25,.5,.75];
 const md=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app=document.getElementById('app');
@@ -129,7 +132,7 @@ function checkin(){
 function stats(){
   const wk=visible().filter(s=>inWeek(s,V.week));
   const st=(b,s)=>`<div class="stat"><b>${b}</b><span>${s}</span></div>`;
-  if(me()){const mc=S.clients.filter(c=>c.trainer===me()&&c.active).length;const nx=visible().filter(s=>s.date>iso(new Date())||(s.date===iso(new Date())&&s.hour>=new Date().getHours())).sort((a,b)=>(a.date+pad(a.hour)).localeCompare(b.date+pad(b.hour)))[0];
+  if(me()){const mc=S.clients.filter(c=>c.trainer===me()&&c.active).length;const nx=visible().filter(s=>s.date>iso(new Date())||(s.date===iso(new Date())&&s.hour>=new Date().getHours()+new Date().getMinutes()/60)).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour)[0];
     return st(wk.length,'My sessions this payroll week')+st(wk.filter(cover).length,'Coverage sessions this week')+st(mc,'Clients on my roster')+st(nx?DOW[parse(nx.date).getDay()]+' '+hh(nx.hour):'None','Next session'+(nx?' · '+esc(C(nx.client)?.name||''):''))}
   return st(S.clients.filter(c=>c.active).length,'Active clients on roster')+st(S.trainers.filter(t=>t.active).length,'Trainers')+st(wk.length,'Sessions this payroll week')+st(needs(null).length,'Clients still needing a weekly check-in');
 }
@@ -169,13 +172,14 @@ function day(){
   const ss=visible().filter(s=>s.date===k);
   const cols=me()?[T(me())]:S.trainers.filter(t=>t.active&&(t.hours[dw]||ss.some(s=>s.trainer===t.id)));
   const rows=CLOSE-OPEN;
-  let g=`<div class="tl" style="grid-template-columns:5.6em repeat(${Math.max(1,cols.length)},minmax(150px,1fr));grid-template-rows:auto repeat(${rows},66px)"><div class="colh"></div>`;
+  let g=`<div class="tl" style="grid-template-columns:5.6em repeat(${Math.max(1,cols.length)},minmax(150px,1fr));grid-template-rows:auto repeat(${rows*4},17px)"><div class="colh"></div>`;
   cols.forEach((t,i)=>g+=`<div class="colh" style="grid-column:${i+2}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="muted" style="font-weight:400;font-size:12px">${t.hours[dw]?hh(t.hours[dw][0]).replace(':00','')+'–'+hh(t.hours[dw][1]).replace(':00',''):'off'}</span></div>`);
-  for(let h=OPEN;h<CLOSE;h++){const r=h-OPEN+2;g+=`<div class="hr" style="grid-row:${r};grid-column:1">${hh(h)}</div>`;
-    cols.forEach((t,i)=>{const on=t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1];g+=`<div class="slot ${on?'':'off'}" style="grid-row:${r};grid-column:${i+2}" ${on?`data-slot="${t.id}|${h}"`:''}></div>`})}
-  ss.forEach(s=>{const i=cols.findIndex(t=>t.id===s.trainer);if(i<0)return;g+=`<div style="grid-row:${s.hour-OPEN+2};grid-column:${i+2};display:flex;z-index:1">${card(s)}</div>`});
+  const row=h=>Math.round((h-OPEN)*4)+2;
+  for(let h=OPEN;h<CLOSE;h++){g+=`<div class="hr" style="grid-row:${row(h)} / span 4;grid-column:1">${hh(h)}</div>`;
+    cols.forEach((t,i)=>{const on=t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1];QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
+  ss.forEach(s=>{const i=cols.findIndex(t=>t.id===s.trainer);if(i<0)return;g+=`<div class="tlc" style="grid-row:${row(s.hour)} / span 4;grid-column:${i+2};display:flex;z-index:1;padding:1px 0">${card(s)}</div>`});
   g+='</div>';
-  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open hour to book it.</p></div><span class="sp"></span>
+  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).</p></div><span class="sp"></span>
   <div class="nav"><button class="btn sm" data-act="d-1">←</button><button class="btn sm" data-act="d0">Today</button><button class="btn sm" data-act="d1">→</button></div></div><div class="scroll">${g}</div></div>`;
 }
 
@@ -300,7 +304,7 @@ function modal(s,pre){
     const g=(t,l)=>l?`<div class="g">${t}</div>${l}`:'';
     const out=g(me()?'My clients':esc(T(tid).name)+'’s clients',own.map(c=>o(c)).join(''))+(qs?g('Cover another trainer’s client',other.map(c=>o(c,c.trainer||'Unassigned')).join('')):`<div class="g">Covering for someone? Type their client’s name.</div>`)+g('Unassigned',un.map(c=>o(c)).join(''));
     return out||'<div class="none">No client by that name.</div>'};
-  const hsel=Array.from({length:CLOSE-OPEN},(_,i)=>OPEN+i).map(h=>`<option value="${h}" ${(s?s.hour:pre.hour||9)===h?'selected':''}>${hh(h)}</option>`).join('');
+  const cur=s?+s.hour:pre.hour||9;const hsel=Array.from({length:(CLOSE-OPEN)*4},(_,i)=>OPEN+i/4).map(h=>`<option value="${h}" ${cur===h?'selected':''}>${hh(h)}</option>`).join('');
   ov.innerHTML=`<form class="modal" id="mf"><h2>${s?'Change appointment':'New appointment'}</h2><p class="muted" style="padding:0 20px;margin:0;font-size:13px">Appointments are one hour.</p>
   <div class="fld"><label for="mt">Trainer</label>${admin?`<select id="mt">${S.trainers.filter(t=>t.active).map(t=>`<option value="${t.id}" ${t.id===tid?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:`<input id="mt" value="${esc(T(tid).name)}" disabled>`}</div>
   <div class="fld"><label for="mcq">Client</label><input id="mcq" placeholder="Type a name to search" autocomplete="off" value="${esc(nameOf(pickC))}"><input type="hidden" id="mc" value="${pickC}"><div class="cl" id="cl">${build(tid,'')}</div></div>
@@ -312,8 +316,8 @@ function modal(s,pre){
   document.body.appendChild(ov);
   const $=id=>ov.querySelector('#'+id);const trn=()=>admin?$('mt').value:tid;
   const check=()=>{const t=T(trn()),d=$('md').value,h=+$('mh').value,c=C($('mc').value)||remote.find(r=>r.id===$('mc').value);const w=[];
-    if(d){const clash=S.sessions.find(x=>x!==s&&x.trainer===t.id&&x.date===d&&x.hour===h);if(clash)w.push(`${esc(t.name)} already has ${esc(C(clash.client)?.name||'a client')} at ${hh(h)}.`);
-      const hr=t.hours[parse(d).getDay()];if(!hr||h<hr[0]||h>=hr[1])w.push(`This is outside ${esc(t.name)}’s working hours.`)}
+    if(d){const clash=S.sessions.find(x=>x!==s&&x.trainer===t.id&&x.date===d&&Math.abs(x.hour-h)<1);if(clash)w.push(`${esc(t.name)} already has ${esc(C(clash.client)?.name||'a client')} at ${hh(clash.hour)}, which overlaps this hour.`);
+      const hr=t.hours[parse(d).getDay()];if(!hr||h<hr[0]||h+1>hr[1])w.push(`This is outside ${esc(t.name)}’s working hours.`)}
     const ct=c&&(c.trainer_id||c.trainer);
     if(c&&((c.trainer&&c.trainer!==t.id&&S.trainers.some(x=>x.id===c.trainer))||(c.trainer&&!S.trainers.some(x=>x.id===c.trainer))))w.push(`Coverage: counts for ${esc(t.name)}’s payroll. ${esc(c.name)} stays on their regular trainer’s roster.`);
     $('mw').innerHTML=w.map(x=>`<div class="warn">${x}</div>`).join('')};
@@ -414,15 +418,22 @@ function tv(){
   const now=new Date(),k=iso(now),hNow=now.getHours(),tm=iso(addDays(now,1));
   const ss=D.sessions.map((s,i)=>({...s,i}));
   const today=ss.filter(s=>s.date===k);
-  const up=ss.filter(s=>(s.date===k&&s.hour>=hNow)||s.date===tm).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour||TR(a.trainer).name.localeCompare(TR(b.trainer).name));
-  const groups=[];up.forEach(s=>{const g=groups.find(g=>g.date===s.date&&g.hour===s.hour);g?g.list.push(s):groups.push({date:s.date,hour:s.hour,list:[s]})});
-  const lab=(g,i)=>g.date===tm?(i===0||groups[i-1].date!==tm?'Tomorrow · ':'')+hh(g.hour).replace(':00 ',' '):hh(g.hour).replace(':00 ',' ');
-  const card=s=>{const t=TR(s.trainer),n=s.name,b=n?tvBadges(s):[];const tr=n?tierOf(s.n):0;const label=n||t.name;
-    return`<div class="cc ${tr?'t'+tr:''}" style="--c:${t.color}">${tr?`<em class="club">${tr}00 Club</em>`:''}<b class="${label.length>12?'xl':label.length>8?'lg':''}">${esc(label)}</b>${n?`<span class="wt">w/ ${esc(t.name)}${figFor(n+'|'+t.name)}</span>`:''}${b.length?`<div class="bdg">${b.map(([ic,tx,col],j)=>`<span class="bd" style="--b:${col};--d:${((s.hour*7+j*5+s.i)%9)*.3}s"><svg viewBox="0 0 24 24">${ICON[ic]}</svg>${tx}</span>`).join('')}</div>`:''}</div>`};
-  const col=(g,i)=>{if(!g)return'<div class="col"></div>';const live=g.date===k&&g.hour===hNow;
-    return`<div class="col ${g.list.length>6?'many':g.list.length<=3?'one':''}"><div class="colh ${live?'live':''}">${live?'<span class="pulse"></span>Training now · ':i===0?'Training next · ':groups[0]&&groups[0].date===k&&groups[0].hour===hNow?'Training next · ':'Coming up · '}${lab(g,i)}</div><div class="cards">${g.list.map(card).join('')}</div></div>`};
+  const tNow=hNow+now.getMinutes()/60;
+  const byT=(a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour||TR(a.trainer).name.localeCompare(TR(b.trainer).name);
+  // An 8:15 client is "now" from 8:15 until 9:15; upcoming sessions are grouped into one-hour windows from the next start time.
+  const live=ss.filter(s=>s.date===k&&s.hour<=tNow&&tNow<s.hour+1).sort(byT);
+  const up=ss.filter(s=>(s.date===k&&s.hour>tNow)||s.date===tm).sort(byT);
+  const groups=[];if(live.length)groups.push({date:k,hour:live[0].hour,live:true,list:live});
+  up.forEach(s=>{const g=groups[groups.length-1];g&&!g.live&&g.date===s.date&&s.hour<g.hour+1?g.list.push(s):groups.push({date:s.date,hour:s.hour,list:[s]})});
+  groups.forEach(g=>{g.times=[...new Set(g.list.map(s=>+s.hour))];g.mixed=g.times.length>1});
+  const span=g=>{const a=g.times[0],b=g.times[g.times.length-1];if(a===b)return hs(a);const pa=hh(a).slice(-2),pb=hh(b).slice(-2);return(pa===pb?hs(a).slice(0,-3):hs(a))+' – '+hs(b)};
+  const lab=(g,i)=>g.date===tm?(i===0||groups[i-1].date!==tm?'Tomorrow · ':'')+span(g):span(g);
+  const card=(s,g)=>{const t=TR(s.trainer),n=s.name,b=n?tvBadges(s):[];const tr=n?tierOf(s.n):0;const label=n||t.name;
+    return`<div class="cc ${tr?'t'+tr:''}" style="--c:${t.color}">${g&&g.mixed?`<span class="tm">${hh(s.hour).slice(0,-3)}</span>`:''}${tr?`<em class="club">${tr}00 Club</em>`:''}<b class="${label.length>12?'xl':label.length>8?'lg':''}">${esc(label)}</b>${n?`<span class="wt">w/ ${esc(t.name)}${figFor(n+'|'+t.name)}</span>`:''}${b.length?`<div class="bdg">${b.map(([ic,tx,col],j)=>`<span class="bd" style="--b:${col};--d:${((s.hour*7+j*5+s.i)%9)*.3}s"><svg viewBox="0 0 24 24">${ICON[ic]}</svg>${tx}</span>`).join('')}</div>`:''}</div>`};
+  const col=(g,i)=>{if(!g)return'<div class="col"></div>';const live=!!g.live;
+    return`<div class="col ${g.list.length>6?'many':g.list.length<=3?'one':''}"><div class="colh ${live?'live':''}">${live?'<span class="pulse"></span>Training now · ':i===0?'Training next · ':groups[0]&&groups[0].live?'Training next · ':'Coming up · '}${lab(g,i)}</div><div class="cards">${g.list.map(s=>card(s,g)).join('')}</div></div>`};
   const rest=groups.slice(2,8);
-  const later=`<div class="col"><div class="colh">Later</div><div class="legend"><span><i style="background:#1d7a58"></i>100 Club</span><span><i style="background:#3561d8"></i>200 Club</span><span><i style="background:#c9952a"></i>300 Club</span></div><div class="later">${rest.length?rest.map((g,j)=>`${g.date===tm&&(j===0?groups[1].date!==tm:rest[j-1].date!==tm)?'<div class="lrd">Tomorrow</div>':''}<div class="lr"><div class="h">${hh(g.hour).replace(':00 ',' ')}</div><div class="ns">${g.list.map(s=>`<span class="${s.name?'k'+tierOf(s.n):''}" style="--c:${TR(s.trainer).color}"><i></i>${esc(s.name||TR(s.trainer).name)}${s.name?tvBadges(s).map(([ic,,c])=>`<svg viewBox="0 0 24 24" style="--b:${c}">${ICON[ic]}</svg>`).join(''):''}</span>`).join('')}</div></div>`).join(''):'<div class="muted" style="font-size:22px">Nothing else booked yet.</div>'}</div></div>`;
+  const later=`<div class="col"><div class="colh">Later</div><div class="legend"><span><i style="background:#1d7a58"></i>100 Club</span><span><i style="background:#3561d8"></i>200 Club</span><span><i style="background:#c9952a"></i>300 Club</span></div><div class="later">${rest.length?rest.map((g,j)=>`${g.date===tm&&(j===0?groups[1].date!==tm:rest[j-1].date!==tm)?'<div class="lrd">Tomorrow</div>':''}<div class="lr"><div class="h">${hs(g.hour)}</div><div class="ns">${g.list.map(s=>`<span class="${s.name?'k'+tierOf(s.n):''}" style="--c:${TR(s.trainer).color}"><i></i>${esc(s.name||TR(s.trainer).name)}${s.name?tvBadges(s).map(([ic,,c])=>`<svg viewBox="0 0 24 24" style="--b:${c}">${ICON[ic]}</svg>`).join(''):''}</span>`).join('')}</div></div>`).join(''):'<div class="muted" style="font-size:22px">Nothing else booked yet.</div>'}</div></div>`;
   const cnt={};today.forEach(s=>cnt[s.trainer]=(cnt[s.trainer]||0)+1);
   const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]||TR(a[0]).name.localeCompare(TR(b[0]).name)).slice(0,3);
   const lead=`<div class="tvtop"><h2>Top trainers today<small>Most sessions on the schedule</small></h2>${top.length?'':'<p class="ldr0">The leaderboard fills in as soon as today’s first session is booked.</p>'}${top.map(([id,n],i)=>`<div class="ldr ${i?'':'gold'}" style="--m:${['#f0c04a','#cfd3d8','#d98b4e'][i]}"><div class="medal">${i?'':'<svg class="crown" viewBox="0 0 24 16"><path d="M2 14 0 3l6 4 6-7 6 7 6-4-2 11z"/></svg>'}${i+1}</div><b>${i?'':'<small>TOP TRAINER</small>'}${esc(TR(id).name)}</b><div class="n">${n}</div></div>`).join('')}</div>`;

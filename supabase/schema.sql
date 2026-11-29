@@ -42,7 +42,7 @@ create table if not exists clients (
 create table if not exists sessions (
   id uuid primary key default gen_random_uuid(),
   date date not null,
-  hour int not null check (hour between 0 and 23),
+  hour numeric(4,2) not null check (hour between 0 and 23.75 and hour*4 = trunc(hour*4)),  -- 7.25 = 7:15
   client_id uuid not null references clients(id) on delete cascade,
   trainer_id uuid not null references trainers(id) on delete cascade,
   type text not null default 'Single session',
@@ -198,3 +198,8 @@ begin
 end $$;
 revoke execute on function set_client_pet(uuid,text,text,text) from public, anon;
 grant execute on function set_client_pet(uuid,text,text,text) to authenticated;
+
+-- Let sessions start every 15 minutes (7:15 is stored as 7.25, 7:30 as 7.5, 7:45 as 7.75).
+alter table sessions alter column hour type numeric(4,2) using hour::numeric;
+alter table sessions drop constraint if exists sessions_hour_quarter;
+alter table sessions add constraint sessions_hour_quarter check (hour*4 = trunc(hour*4));
