@@ -356,4 +356,4 @@ th.num .sorth{flex-direction:row-reverse}
 .tvsep{width:2px;align-self:stretch;margin:clamp(4px,.5vw,10px) 0;background:#f4eee72e;border-radius:2px}
 .tvtitle{display:flex;align-items:flex-end;gap:clamp(12px,1.2vw,24px);margin:0;line-height:1}
 .tvtitle span{padding-bottom:.06em}
-.tvtitle .tvlogo{height:clamp(56px,5vw,98px)}
+.tvtitle .tvlogo{height:clamp(38px,3.4vw,66px)}
