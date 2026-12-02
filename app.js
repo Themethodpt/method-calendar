@@ -524,7 +524,7 @@ function tv(){
   const tpets=[];if(groups[0])[...new Set(groups[0].list.map(x=>x.trainer))].forEach(id=>{const p=(tvPets&&tvPets.trainers||[]).find(p=>p.trainer===id);
     if(!p)return;const o={name:p.pet,type:p.type,photo:p.photo,owner:TR(id).name,tp:true};if(petOK(o))tpets.push(o)});
   const spot=mascotHTML(petRotation(pets,tpets));
-  app.innerHTML=`<div class="tv"><div class="tvh"><h1 class="tvtitle"><span>Today at</span><img class="tvlogo" src="img/method-logo-dark.png" alt="The Method"></h1>
+  app.innerHTML=`<div class="tv"><div class="tvh"><h1 class="tvtitle"><span>Today at the</span><img class="tvlogo" src="img/method-wordmark.png" alt="Method"></h1>
   <div class="clock"><b>${now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</b><span>${now.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</span></div></div>
   <div class="tvmid">${lead}${spot}</div>
   <div class="tvcols">${groups.length?col(groups[0],0)+col(groups[1],1):'<div class="wrapup">That’s a wrap. No more sessions booked for today or tomorrow.</div>'}</div></div>
