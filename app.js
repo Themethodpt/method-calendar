@@ -21,21 +21,25 @@ const configured=CFG.url&&CFG.anonKey&&window.supabase;
 const sb=configured?window.supabase.createClient(CFG.url,CFG.anonKey):null;
 
 // ---------- state ----------
-let S={trainers:[],clients:[],sessions:[],checkins:{},tvNames:'first',spotlight:null,profiles:[],totals:{},extra:{}};
+let S={trainers:[],clients:[],sessions:[],all:null,checkins:{},tvNames:'first',spotlight:null,profiles:[],totals:{},extra:{}};
 let U=null;          // {uid,email,name,role,trainer}
 let viewAs=null;     // admin previewing a trainer
 let range=null;      // loaded session date range
 let authMode='in';   // in | up | forgot | recovery
 let authMsg='',authErr='';
 let tvData=null;
-const V={tab:'week',week:satOf(new Date()),filter:'all',day:iso(new Date()),q:''};
+const V={tab:'week',week:satOf(new Date()),filter:'all',day:iso(new Date()),q:'',scope:'mine',roster:'active',sort:{k:'name',dir:1}};
 
 const T=id=>S.trainers.find(t=>t.id===id)||{id,name:'Unknown',color:'#888',hours:{}};
 const C=id=>S.clients.find(c=>c.id===id)||(S.extra[id]?{id,name:S.extra[id].name,trainer:S.extra[id].trainer,active:true,prior:0}:null);
 const isAdmin=()=>U&&U.role==='admin'&&!viewAs;
 const me=()=>viewAs||(U&&U.role==='trainer'?U.trainer:null);
 const inWeek=(s,w)=>{const d=parse(s.date);return d>=w&&d<addDays(w,7)};
-const visible=()=>S.sessions.filter(s=>me()?s.trainer===me():true);
+const mine=()=>S.sessions.filter(s=>me()?s.trainer===me():true);
+// Trainers pick "My calendar" or "Everyone". Everyone uses all_sessions() (read-only for other trainers' sessions).
+const everyone=()=>!!me()&&V.scope==='all';
+const visible=()=>!everyone()?mine():U.role==='admin'?S.sessions:(S.all||mine());
+const canEdit=s=>isAdmin()||(s&&s.trainer===me()&&S.sessions.some(x=>x.id===s.id));
 const cover=s=>{const c=C(s.client);return c&&c.trainer&&c.trainer!==s.trainer};
 const short=n=>{const p=n.split(' ');return p[0]+(p[1]?' '+p[1][0]+'.':'')};
 
@@ -62,7 +66,7 @@ async function load(){
     q(sb.from('settings').select('*')),
     q(sb.rpc('client_totals'))
   ]);
-  S.trainers=tr.map(t=>({id:t.id,name:t.name,full:t.full_name,color:t.color,hours:t.hours||{},active:t.active}));
+  S.trainers=tr.map(t=>({id:t.id,name:t.name,full:t.full_name,color:t.color,hours:t.hours||{},active:t.active,pet:t.pet_name?{name:t.pet_name,type:t.pet_type||'',photo:t.pet_photo}:null}));
   S.clients=cl.map(c=>({id:c.id,first:c.first_name,last:c.last_name,name:(c.first_name+' '+(c.last_name||'')).trim(),trainer:c.trainer_id||'',active:c.active,prior:c.prior_sessions,since:c.member_since,bday:c.birthday,left:c.sessions_left,pet:c.pet_name?{name:c.pet_name,type:c.pet_type||'',photo:c.pet_photo}:null}));
   S.sessions=se.map(s=>({id:s.id,date:s.date,hour:s.hour,client:s.client_id,trainer:s.trainer_id,type:s.type}));
   S.checkins={[wk]:Object.fromEntries(ck.map(c=>[c.client_id,c.status]))};
@@ -73,6 +77,11 @@ async function load(){
   S.extra={};
   if(missing.length){const r=await q(sb.rpc('session_client_names',{ids:missing}));r.forEach(x=>S.extra[x.id]={name:x.name,trainer:x.trainer_id||''})}
   if(U.role==='admin')S.profiles=await q(sb.from('profiles').select('*').order('created_at'));
+  // Everyone's sessions for a trainer's "Everyone" calendar. Older databases without all_sessions() fall back to own sessions.
+  S.all=null;
+  if(U.role==='trainer'){try{const r=await q(sb.rpc('all_sessions',{dfrom:range.from,dto:range.to}));
+    S.all=r.map(x=>({id:x.id,date:x.date,hour:+x.hour,client:x.client_id,trainer:x.trainer_id,type:x.type}));
+    r.forEach(x=>{if(!S.clients.some(c=>c.id===x.client_id)&&!S.extra[x.client_id])S.extra[x.client_id]={name:x.client_name,trainer:x.client_trainer||''}})}catch(e){console.warn('Everyone calendar unavailable',e);S.all=null}}
 }
 async function ensureRange(d){
   const k=iso(d),k2=iso(addDays(d,7));
@@ -130,16 +139,16 @@ function checkin(){
   ${list.map(c=>`<div class="cir"><b>${esc(c.name)}</b><span class="muted">Last session: ${lastSess(c)}</span><span class="sp"></span><button class="btn sm pri" data-book="${c.id}">Book session</button><button class="btn sm" data-ci="${c.id}|away">Out of town</button><button class="btn sm" data-ci="${c.id}|inactive">Inactive</button></div>`).join('')}</div>`;
 }
 function stats(){
-  const wk=visible().filter(s=>inWeek(s,V.week));
+  const wk=mine().filter(s=>inWeek(s,V.week));
   const st=(b,s)=>`<div class="stat"><b>${b}</b><span>${s}</span></div>`;
-  if(me()){const mc=S.clients.filter(c=>c.trainer===me()&&c.active).length;const nx=visible().filter(s=>s.date>iso(new Date())||(s.date===iso(new Date())&&s.hour>=new Date().getHours()+new Date().getMinutes()/60)).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour)[0];
+  if(me()){const mc=S.clients.filter(c=>c.trainer===me()&&c.active).length;const nx=mine().filter(s=>s.date>iso(new Date())||(s.date===iso(new Date())&&s.hour>=new Date().getHours()+new Date().getMinutes()/60)).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour)[0];
     return st(wk.length,'My sessions this payroll week')+st(wk.filter(cover).length,'Coverage sessions this week')+st(mc,'Clients on my roster')+st(nx?DOW[parse(nx.date).getDay()]+' '+hh(nx.hour):'None','Next session'+(nx?' · '+esc(C(nx.client)?.name||''):''))}
   return st(S.clients.filter(c=>c.active).length,'Active clients on roster')+st(S.trainers.filter(t=>t.active).length,'Trainers')+st(wk.length,'Sessions this payroll week')+st(needs(null).length,'Clients still needing a weekly check-in');
 }
 
 function shell(){
   const admin=isAdmin();const t=me()&&T(me());
-  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['payroll','Payroll']]:[['week','My week'],['day','Day'],['clients','My clients'],['hours','My hours']];
+  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['payroll','Payroll']]:[['week','Week'],['day','Day'],['clients','My clients'],['hours','My hours']];
   if(!tabs.some(x=>x[0]===V.tab))V.tab='week';
   const pend=admin?S.profiles.filter(p=>p.role==='pending').length:0;
   return`<div class="top"><div class="wrap"><div class="logo"><i>M</i><div>THE METHOD<small>Trainer schedule</small></div></div><span class="sp"></span>
@@ -147,7 +156,7 @@ function shell(){
   ${viewAs?`<button class="btn sm" data-act="back">Back to admin</button>`:''}
   <button class="btn sm ghost" data-go="tv">TV display</button><button class="btn sm" data-act="logout">Sign out</button></div></div>
   <div class="wrap"><div class="head"><div><h1>${admin?'Master calendar':esc(t.name)+'’s schedule'}</h1><p>${admin?'Every trainer, every session. Payroll weeks run Saturday to Friday.':'Only you can see this page. Your sessions and clients, Saturday to Friday.'}</p></div><span class="sp"></span>
-  <div class="acts">${admin?`<button class="btn" data-act="addclient">Add client</button>`:''}<button class="btn pri" data-act="new">+ Add appointment</button></div></div>
+  <div class="acts">${admin?`<button class="btn" data-act="addclient">Add client</button>`:`<button class="btn" data-tpet="${me()}">${t.pet&&petOK(t.pet)?`<img class="tpi" src="${esc(t.pet.photo)}" alt="">`+esc(t.pet.name)+', Trainer’s Pet':'+ My Trainer’s Pet'}</button>`}<button class="btn pri" data-act="new">+ Add appointment</button></div></div>
   ${pend?`<div class="ci" style="margin-bottom:12px"><div class="cih"><h3>${pend} new login${pend===1?'':'s'} waiting for approval</h3><p>Open <button class="linkbtn" data-tab="trainers">Trainers & logins</button> to approve and link them to a trainer.</p></div></div>`:''}
   <div class="stats">${stats()}</div>${me()?checkin():''}
   <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${V.tab===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
@@ -156,42 +165,57 @@ function shell(){
 }
 
 function weekNav(){const w=V.week,e=addDays(w,6);return`<div class="nav"><button class="btn sm" data-act="wk-1">←</button><button class="btn sm" data-act="wk0">This week</button><button class="btn sm" data-act="wk1">→</button></div><span class="muted num" style="font-size:13px">Sat ${md(w)} – Fri ${md(e)}</span>`}
-function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()?esc(s.type):esc(t.name)+' · '+esc(s.type)}</span></button>`}
+function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt ${canEdit(s)?'':'ro'}" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()&&!everyone()?esc(s.type):esc(t.name)+' · '+esc(s.type)}</span></button>`}
 
+// "My calendar" / "Everyone" switch for trainers on the Week and Day tabs.
+function scopeSw(){if(!me())return'';return`<div class="seg"><button class="${V.scope==='mine'?'on':''}" data-scope="mine">My calendar</button><button class="${V.scope==='all'?'on':''}" data-scope="all">Everyone</button></div>`}
 function week(){
   const all=visible().filter(s=>inWeek(s,V.week));const ss=V.filter==='all'?all:all.filter(s=>s.trainer===V.filter);
-  const chips=isAdmin()?`<div class="chips"><button class="chip ${V.filter==='all'?'on':''}" data-f="all">Everyone <em>${all.length}</em></button>${S.trainers.filter(t=>t.active).map(t=>`<button class="chip ${V.filter===t.id?'on':''}" data-f="${t.id}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)} <em>${all.filter(s=>s.trainer===t.id).length}</em></button>`).join('')}</div>`:'';
+  const chips=isAdmin()||everyone()?`<div class="chips"><button class="chip ${V.filter==='all'?'on':''}" data-f="all">Everyone <em>${all.length}</em></button>${S.trainers.filter(t=>t.active).map(t=>`<button class="chip ${V.filter===t.id?'on':''}" data-f="${t.id}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)} <em>${all.filter(s=>s.trainer===t.id).length}</em></button>`).join('')}</div>`:'';
   const today=iso(new Date());
-  return`<div class="panel"><div class="ph"><div><h2>${isAdmin()?'Everyone’s appointments':'My appointments'}</h2><p>Tap a day for its hour-by-hour view. Tap a session to change or remove it.</p></div><span class="sp"></span>${weekNav()}</div>${chips}
+  return`<div class="panel"><div class="ph"><div><h2>${isAdmin()||everyone()?'Everyone’s appointments':'My appointments'}</h2><p>${everyone()?'The whole gym’s schedule. You can change only your own sessions.':'Tap a day for its hour-by-hour view. Tap a session to change or remove it.'}</p></div><span class="sp"></span>${scopeSw()}${weekNav()}</div>${chips}
   <div class="week">${[0,1,2,3,4,5,6].map(i=>{const d=addDays(V.week,i),k=iso(d);const list=ss.filter(s=>s.date===k).sort((a,b)=>a.hour-b.hour);
-  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${list.length} session${list.length===1?'':'s'}</small></div><b>${d.getDate()}</b></div><div class="dl">${list.map(card).join('')}<button class="add" data-new="${k}">+ Add</button></div></div>`}).join('')}</div></div>`;
+  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${list.length} session${list.length===1?'':'s'}</small></div><b>${d.getDate()}</b></div><div class="dl">${list.map(card).join('')}${everyone()&&!isAdmin()?'':`<button class="add" data-new="${k}">+ Add</button>`}</div></div>`}).join('')}</div></div>`;
 }
 
 function day(){
   const d=parse(V.day),k=V.day,dw=d.getDay();
   const ss=visible().filter(s=>s.date===k);
-  const cols=me()?[T(me())]:S.trainers.filter(t=>t.active&&(t.hours[dw]||ss.some(s=>s.trainer===t.id)));
+  const cols=me()&&!everyone()?[T(me())]:S.trainers.filter(t=>t.active&&(t.hours[dw]||ss.some(s=>s.trainer===t.id)));
   const rows=CLOSE-OPEN;
   let g=`<div class="tl" style="grid-template-columns:5.6em repeat(${Math.max(1,cols.length)},minmax(150px,1fr));grid-template-rows:auto repeat(${rows*4},17px)"><div class="colh"></div>`;
   cols.forEach((t,i)=>g+=`<div class="colh" style="grid-column:${i+2}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="muted" style="font-weight:400;font-size:12px">${t.hours[dw]?hh(t.hours[dw][0]).replace(':00','')+'–'+hh(t.hours[dw][1]).replace(':00',''):'off'}</span></div>`);
   const row=h=>Math.round((h-OPEN)*4)+2;
   for(let h=OPEN;h<CLOSE;h++){g+=`<div class="hr" style="grid-row:${row(h)} / span 4;grid-column:1">${hh(h)}</div>`;
-    cols.forEach((t,i)=>{const on=t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1];QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
+    cols.forEach((t,i)=>{const on=t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1],mineCol=!me()||t.id===me();QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on&&mineCol?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
   ss.forEach(s=>{const i=cols.findIndex(t=>t.id===s.trainer);if(i<0)return;g+=`<div class="tlc" style="grid-row:${row(s.hour)} / span 4;grid-column:${i+2};display:flex;z-index:1;padding:1px 0">${card(s)}</div>`});
   g+='</div>';
-  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).</p></div><span class="sp"></span>
+  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).${everyone()?' You can book and change only your own column.':''}</p></div><span class="sp"></span>${scopeSw()}
   <div class="nav"><button class="btn sm" data-act="d-1">←</button><button class="btn sm" data-act="d0">Today</button><button class="btn sm" data-act="d1">→</button></div></div><div class="scroll">${g}</div></div>`;
 }
 
 const lifeTotal=c=>S.totals[c.id]??(c.prior||0);
+// Sortable columns: [key, label, class, sort value]. Empty values sort last.
+const CLCOLS=[['name','Client','',c=>c.name.toLowerCase()],['trainer','Regular trainer','',c=>c.trainer?T(c.trainer).name.toLowerCase():null],['status','Status','',c=>c.active?0:1],
+  ['bday','Birthday','hide-s',c=>c.bday||null],['life','Lifetime','num hide-s',c=>lifeTotal(c)],['week','This week','num',c=>S.sessions.filter(s=>s.client===c.id&&inWeek(s,V.week)).length],
+  ['ci','Check-in','',c=>!c.active?null:!noSess(c)?0:ciOf(c.id)==='away'?1:2],['pet','Pet','',c=>c.pet?c.pet.name.toLowerCase():null]];
 function clients(){
   const admin=isAdmin();const wk=S.sessions.filter(s=>inWeek(s,V.week));
-  let list=S.clients.filter(c=>admin||c.trainer===me());const ql=V.q.toLowerCase();if(ql)list=list.filter(c=>c.name.toLowerCase().includes(ql));
-  list.sort((a,b)=>(b.active-a.active)||a.name.localeCompare(b.name));
+  const all=S.clients.filter(c=>admin||c.trainer===me());
+  const nA=all.filter(c=>c.active).length,nI=all.length-nA;
+  let list=all.filter(c=>V.roster==='all'||(V.roster==='active')===!!c.active);const ql=V.q.toLowerCase();if(ql)list=list.filter(c=>c.name.toLowerCase().includes(ql));
+  const sc=CLCOLS.find(x=>x[0]===V.sort.k)||CLCOLS[0],dir=V.sort.dir;
+  list.sort((a,b)=>{const x=sc[3](a),y=sc[3](b);if(x===null&&y!==null)return 1;if(y===null&&x!==null)return-1;
+    const r=x===y?0:typeof x==='number'?x-y:String(x).localeCompare(String(y));return r*dir||a.name.localeCompare(b.name)});
   const opts=c=>`<option value="">Unassigned</option>`+S.trainers.filter(t=>t.active).map(t=>`<option value="${t.id}" ${c.trainer===t.id?'selected':''}>${esc(t.name)}</option>`).join('');
-  return`<div class="panel"><div class="ph"><div><h2>${admin?'Client roster':'My clients'}</h2><p>${admin?'Move a client to another trainer, to Unassigned, or to inactive. Check-in shows this week’s status.':'Clients on your regular roster. Tap Pet to add their pet for the gym TV. Ask an admin to add or move a client.'}</p></div><span class="sp"></span><input id="q" placeholder="Search clients" value="${esc(V.q)}" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:16px"></div>
-  <div class="scroll"><table><thead><tr><th>Client</th><th>Regular trainer</th><th>Status</th><th class="hide-s">Birthday</th><th class="num hide-s">Lifetime</th><th class="num hide-s">Left on package</th><th class="num">This week</th><th>Check-in</th><th>Pet</th>${admin?'<th></th>':''}</tr></thead><tbody>
-  ${list.map(c=>`<tr class="${c.active?'':'muted'}"><td>${esc(c.name)}</td><td>${admin?`<select data-move="${c.id}">${opts(c)}</select>`:esc(T(c.trainer)?.name||'Unassigned')}</td><td>${admin?`<button class="btn sm" data-act="toggle" data-c="${c.id}">${c.active?'Active':'Inactive'}</button>`:(c.active?'Active':'Inactive')}</td><td class="hide-s">${c.bday?parse('2000-'+c.bday).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'<span class="muted">–</span>'}</td><td class="num hide-s">${lifeTotal(c)}</td><td class="num hide-s">${esc(c.left??'')}</td><td class="num">${wk.filter(s=>s.client===c.id).length}</td><td>${!c.active?'':!noSess(c)?'<span class="pill">Booked</span>':ciOf(c.id)==='away'?'<span class="pill">Out of town</span>':'<span class="pill w">Needs check-in</span>'}</td><td><button class="btn sm" data-pet="${c.id}">${c.pet?esc(c.pet.name):'+ Add pet'}</button></td>${admin?`<td><button class="btn sm" data-editc="${c.id}">Edit</button></td>`:''}</tr>`).join('')}
+  const th=([k,l,cl])=>`<th class="${cl}"><button class="sorth ${V.sort.k===k?'on':''}" data-sort="${k}">${l}<i>${V.sort.k===k?(dir>0?'▲':'▼'):'↕'}</i></button></th>`;
+  const rt=[['active','Active',nA],['inactive','Inactive',nI]].concat(admin?[['all','All',all.length]]:[]);
+  const statusCell=c=>admin?`<button class="btn sm" data-act="toggle" data-c="${c.id}">${c.active?'Active':'Inactive'}</button>`:`<button class="btn sm" data-act="toggle" data-c="${c.id}" title="${c.active?'Move to the Inactive tab':'Move back to the Active tab'}">${c.active?'Make inactive':'Make active'}</button>`;
+  return`<div class="panel"><div class="ph"><div><h2>${admin?'Client roster':'My clients'}</h2><p>${admin?'Tap a column heading to sort by it (tap again to reverse). Move a client to another trainer, to Unassigned, or to inactive.':'Your regular clients. Inactive clients live on the Inactive tab; tap Make active to bring someone back. Tap Pet to add their pet for the gym TV.'}</p></div><span class="sp"></span><input id="q" placeholder="Search clients" value="${esc(V.q)}" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:16px"></div>
+  <div class="ph" style="padding-top:0;border:0"><div class="seg">${rt.map(([k,l,n])=>`<button class="${V.roster===k?'on':''}" data-roster="${k}">${l} <em>${n}</em></button>`).join('')}</div></div>
+  <div class="scroll"><table class="cltab"><thead><tr>${CLCOLS.map(th).join('')}${admin?'<th></th>':''}</tr></thead><tbody>
+  ${list.length?'':`<tr><td colspan="${CLCOLS.length+1}" class="muted" style="padding:18px">${V.roster==='inactive'?'No inactive clients.':'No clients here yet.'}</td></tr>`}
+  ${list.map(c=>`<tr class="${c.active?'':'muted'}"><td>${esc(c.name)}</td><td>${admin?`<select data-move="${c.id}">${opts(c)}</select>`:esc(c.trainer?T(c.trainer).name:'Unassigned')}</td><td>${statusCell(c)}</td><td class="hide-s">${c.bday?parse('2000-'+c.bday).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'<span class="muted">–</span>'}</td><td class="num hide-s">${lifeTotal(c)}</td><td class="num">${wk.filter(s=>s.client===c.id).length}</td><td>${!c.active?'':!noSess(c)?'<span class="pill">Booked</span>':ciOf(c.id)==='away'?'<span class="pill">Out of town</span>':'<span class="pill w">Needs check-in</span>'}</td><td><button class="btn sm" data-pet="${c.id}">${c.pet?esc(c.pet.name):'+ Add pet'}</button></td>${admin?`<td><button class="btn sm" data-editc="${c.id}">Edit</button></td>`:''}</tr>`).join('')}
   </tbody></table></div>${admin?`<div class="form"><button class="btn pri" data-act="addclient">+ Add client</button></div>`:''}</div>`;
 }
 
@@ -209,11 +233,12 @@ function trainers(){
   <div class="row"><span class="muted">Login</span><span>${loginOf(t).map(p=>esc(p.email)).join(', ')||'<span class="muted">Not linked yet</span>'}</span></div>
   <div class="row"><span class="muted">Works</span><span style="text-align:right">${hs(t)}</span></div>
   <div class="row"><span class="muted">This week</span><span>${wk.filter(s=>s.trainer===t.id).length} sessions · ${S.clients.filter(c=>c.trainer===t.id&&c.active).length} clients</span></div>
-  <div class="acts"><button class="btn sm" data-act="viewas" data-t="${t.id}">View as ${esc(t.name)}</button><button class="btn sm danger" data-act="remove" data-t="${t.id}">Remove</button></div></div>`).join('')}</div>
+  <div class="row"><span class="muted">Trainer’s Pet</span><span>${t.pet?esc(t.pet.name):'<span class="muted">None yet</span>'}</span></div>
+  <div class="acts"><button class="btn sm" data-act="viewas" data-t="${t.id}">View as ${esc(t.name)}</button><button class="btn sm" data-tpet="${t.id}">Trainer’s Pet</button><button class="btn sm danger" data-act="remove" data-t="${t.id}">Remove</button></div></div>`).join('')}</div>
   <form class="form" id="tf"><input id="tn" placeholder="New trainer’s first name" required><button class="btn pri">Add trainer</button></form>
   <div class="ph" style="border-top:1px solid var(--ln)"><div><h2>Gym TV</h2><p>What the public screen shows for each session.</p></div><span class="sp"></span>
   <select id="tvn" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:15px">${[['first','Client first name only'],['full','Client full name'],['none','Trainer only, no client names']].map(([k,l])=>`<option value="${k}" ${S.tvNames===k?'selected':''}>${l}</option>`).join('')}</select><button class="btn" data-go="tv">Open TV display</button></div>
-  <p class="note">Badges on the TV are automatic: birthdays, 10th/25th/50th/100th sessions, “New member” for a client’s first two weeks, and streaks of 3+ weeks in a row (not shown for 100/200/300 Club members, since the club already shows their commitment). The Method Mascots box rotates the pets of clients in the Now and Next columns every 8 seconds. Add a pet with the Pet button on the Clients tab. Nobody has to pick anything.</p></div>`;
+  <p class="note">Badges on the TV are automatic: birthdays, 10th/25th/50th/100th sessions, “New member” for a client’s first two weeks, and streaks of 3+ weeks in a row (not shown for 100/200/300 Club members, since the club already shows their commitment). The Method Mascots box rotates the pets of clients in the Now and Next columns every 8 seconds, showing each client pet twice before a Trainer’s Pet (only for trainers training that hour). Add a client’s pet with the Pet button on the Clients tab, and a Trainer’s Pet with the Trainer’s Pet button on each trainer below. Nobody has to pick anything.</p></div>`;
 }
 
 function payroll(){
@@ -269,6 +294,17 @@ function petModal(c){
   $('pf').onsubmit=async e=>{e.preventDefault();e.stopPropagation();const p=await readPet($,c);if(!p)return;if(!('pet_name' in p)){ov.remove();return}
     ov.remove();act(()=>q(sb.rpc('set_client_pet',{cid:c.id,pname:p.pet_name,ptype:p.pet_type,pphoto:p.pet_photo})),p.pet_name?'Pet saved':'Pet removed')};
 }
+// Trainer's Pet: a trainer's own pet, shown on the gym TV while that trainer is training.
+function trainerPetModal(t){
+  const ov=document.createElement('div');ov.className='ov';const mineT=t.id===me();
+  ov.innerHTML=`<form class="modal" id="tpf"><h2>${mineT?'Your':esc(t.name)+'’s'} Trainer’s Pet</h2><p class="muted" style="padding:0 20px;margin:0 0 4px">Every trainer deserves a teacher’s pet. This one shows on the gym TV as ${mineT?'your':esc(t.name)+'’s'} <b>Trainer’s Pet</b> during the hours ${mineT?'you’re':esc(t.name)+' is'} training, after the clients’ pets have had their turn.</p>
+  ${petFields(t)}
+  <div class="mf"><span class="sp"></span><button type="button" class="btn" data-m="x">Cancel</button><button class="btn pri">Save Trainer’s Pet</button></div></form>`;
+  document.body.appendChild(ov);const $=id=>ov.querySelector('#'+id);
+  ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.m==='x')ov.remove()});
+  $('tpf').onsubmit=async e=>{e.preventDefault();e.stopPropagation();const p=await readPet($,t);if(!p)return;if(!('pet_name' in p)){ov.remove();return}
+    ov.remove();act(()=>q(sb.rpc('set_trainer_pet',{tid:t.id,pname:p.pet_name,ptype:p.pet_type,pphoto:p.pet_photo})),p.pet_name?'Trainer’s Pet saved':'Trainer’s Pet removed')};
+}
 function clientModal(c){
   const ov=document.createElement('div');ov.className='ov';const past=lifeTotal(c)-(c.prior||0);
   const bd=c.bday?(+c.bday.slice(0,2))+'/'+(+c.bday.slice(3)):'';
@@ -278,7 +314,6 @@ function clientModal(c){
   <div class="fld"><label for="eb">Birthday (MM/DD)</label><input id="eb" value="${bd}" placeholder="e.g. 3/14"></div></div>
   <div class="two"><div class="fld"><label for="el">Lifetime sessions</label><input id="el" type="number" min="0" value="${lifeTotal(c)}"></div>
   <div class="fld"><label for="es">Status</label><select id="es"><option value="1" ${c.active?'selected':''}>Active</option><option value="0" ${c.active?'':'selected'}>Inactive</option></select></div></div>
-  <div class="fld"><label for="ek">Sessions left on package</label><input id="ek" value="${esc(c.left??'')}"></div>
   ${petFields(c)}
   <p class="muted" style="padding:0 20px;font-size:13px;margin:6px 0 0">Lifetime sessions sets the 100/200/300 Club color on the TV. Inactive clients drop off the trainers’ booking list.</p>
   <div class="mf"><span class="sp"></span><button type="button" class="btn" data-m="x">Cancel</button><button class="btn pri">Save</button></div></form>`;
@@ -287,7 +322,7 @@ function clientModal(c){
   $('ef').onsubmit=async e=>{e.preventDefault();const n=$('en').value.trim();if(!n)return;
     const petp=await readPet($,c);if(!petp)return;
     const L=Math.max(0,+$('el').value||0);
-    const patch={...splitName(n),trainer_id:$('et').value||null,active:$('es').value==='1',birthday:parseBday($('eb').value),prior_sessions:Math.max(0,L-past),sessions_left:$('ek').value.trim()||null,...petp};
+    const patch={...splitName(n),trainer_id:$('et').value||null,active:$('es').value==='1',birthday:parseBday($('eb').value),prior_sessions:Math.max(0,L-past),...petp};
     ov.remove();act(()=>q(sb.from('clients').update(patch).eq('id',c.id)),'Client saved')};
 }
 
@@ -373,7 +408,13 @@ const petLine=(n,i)=>PET_LINES[(i+new Date().getHours())%PET_LINES.length](n);
 function mascotHTML(pets){
   if(!pets.length)return`<div class="spot auto"><small class="sph">METHOD MASCOTS</small><div class="spf on"><svg viewBox="0 0 24 24" style="fill:#ffd36b">${ICON.paw}</svg><div><small>MEET THE PACK</small><b>Method Mascots</b><p>Send us a photo of your pet’s face to see them up here!</p></div></div></div>`;
   spotI%=pets.length;
-  return`<div class="spot auto"><small class="sph">METHOD MASCOTS</small>${MASCOT_DECO}${pets.map((p,i)=>`<div class="spf ${i===spotI?'on':''}"><img class="petimg" src="${esc(p.photo)}" alt=""><div><b>${esc(p.name)}</b><p>${esc(petLine(p.owner,i))}</p></div></div>`).join('')}${pets.length>1?`<div class="spd">${pets.map((p,i)=>`<i class="${i===spotI?'on':''}"></i>`).join('')}</div>`:''}</div>`}
+  const dots=pets.length>1&&new Set(pets).size===pets.length;
+  return`<div class="spot auto"><small class="sph">METHOD MASCOTS</small>${MASCOT_DECO}${pets.map((p,i)=>`<div class="spf ${i===spotI?'on':''} ${p.tp?'tp':''}"><img class="petimg" src="${esc(p.photo)}" alt=""><div>${p.tp?'<small class="tpt">TRAINER’S PET</small>':''}<b>${esc(p.name)}</b><p>${esc(p.tp?trainerPetLine(p.owner,i):petLine(p.owner,i))}</p></div></div>`).join('')}${dots?`<div class="spd">${pets.map((p,i)=>`<i class="${i===spotI?'on':''}"></i>`).join('')}</div>`:''}</div>`}
+const TP_LINES=[n=>n+'’s favorite (don’t tell the clients)',n=>n+'’s #1 training partner',n=>'The real boss of '+n,n=>'Keeping '+n+' in line'];
+const trainerPetLine=(n,i)=>TP_LINES[(i+new Date().getHours())%TP_LINES.length](n);
+// Rotation order: every client pet twice, then one Trainer's Pet, repeat. One client pet + Trainer's Pet just alternate.
+function petRotation(cp,tp){if(!tp.length)return cp;if(!cp.length)return tp;
+  const block=cp.length>1?[...cp,...cp]:cp;return tp.flatMap(t=>[...block,t])}
 function spotRotate(){clearInterval(spotTimer);spotTimer=setInterval(()=>{const f=[...document.querySelectorAll('.spot .spf')],d=[...document.querySelectorAll('.spot .spd i')];if(f.length<2)return;
   spotI=(spotI+1)%f.length;f.forEach((x,i)=>x.classList.toggle('on',i===spotI));d.forEach((x,i)=>x.classList.toggle('on',i===spotI))},8000)}
 function tvBadges(s){const out=[];const d=parse(s.date);
@@ -388,7 +429,7 @@ let tvPets=null;
 async function tvLoad(){
   if(!tvData)app.innerHTML='<div class="tv"><h1 style="color:#f4eee7">Loading today’s schedule…</h1></div>';
   try{tvData=await q(sb.rpc('tv_board',{day:iso(new Date())}));
-    const dk=iso(new Date());if(!tvPets||tvPets.day!==dk||Date.now()-tvPets.at>600000){try{tvPets={day:dk,at:Date.now(),list:await q(sb.rpc('tv_pets',{day:dk}))||[]}}catch(e){console.error(e);tvPets=tvPets||{day:dk,at:Date.now(),list:[]}}}
+    const dk=iso(new Date());if(!tvPets||tvPets.day!==dk||Date.now()-tvPets.at>600000){try{const [cp,tp]=await Promise.all([q(sb.rpc('tv_pets',{day:dk})),q(sb.rpc('tv_trainer_pets',{day:dk})).catch(e=>{console.warn(e);return[]})]);tvPets={day:dk,at:Date.now(),list:cp||[],trainers:tp||[]}}catch(e){console.error(e);tvPets=tvPets||{day:dk,at:Date.now(),list:[],trainers:[]}}}
     tv()}
   catch(e){console.error(e);if(!tvData)app.innerHTML='<div class="tv"><h1 style="color:#f4eee7">Can’t reach the schedule right now. Retrying…</h1></div>'}
   clearTimeout(tvTimer);tvTimer=setTimeout(()=>{if(location.hash==='#tv')tvLoad()},60000);
@@ -439,9 +480,11 @@ function tv(){
   const lead=`<div class="tvtop"><h2>Top trainers today<small>Most sessions on the schedule</small></h2>${top.length?'':'<p class="ldr0">The leaderboard fills in as soon as today’s first session is booked.</p>'}${top.map(([id,n],i)=>`<div class="ldr ${i?'':'gold'}" style="--m:${['#f0c04a','#cfd3d8','#d98b4e'][i]}"><div class="medal">${i?'':'<svg class="crown" viewBox="0 0 24 16"><path d="M2 14 0 3l6 4 6-7 6 7 6-4-2 11z"/></svg>'}${i+1}</div><b>${i?'':'<small>TOP TRAINER</small>'}${esc(TR(id).name)}</b><div class="n">${n}</div></div>`).join('')}</div>`;
   const pets=[];{const seen=new Set();groups.slice(0,2).flatMap(g=>g.list).forEach(x=>{const p=(tvPets&&tvPets.list||[]).find(p=>p.date===x.date&&p.hour===x.hour&&p.trainer===x.trainer);
     if(!p||!x.name)return;const k=p.pet+'|'+p.owner;if(seen.has(k))return;seen.add(k);const o={name:p.pet,type:p.type,photo:p.photo,owner:p.owner};if(petOK(o))pets.push(o)})}
-  const spot=mascotHTML(pets);
+  // Trainer's Pets: only trainers training in the first column's hour (Training now, or the next hour if nobody is on yet).
+  const tpets=[];if(groups[0])[...new Set(groups[0].list.map(x=>x.trainer))].forEach(id=>{const p=(tvPets&&tvPets.trainers||[]).find(p=>p.trainer===id);
+    if(!p)return;const o={name:p.pet,type:p.type,photo:p.photo,owner:TR(id).name,tp:true};if(petOK(o))tpets.push(o)});
+  const spot=mascotHTML(petRotation(pets,tpets));
   app.innerHTML=`<div class="tv"><div class="tvh"><div class="logo" style="color:#f4eee7"><i>M</i><div>THE METHOD<small style="color:#b9aea2">Durham</small></div></div><h1>Today at The Method</h1>
-  <div class="tot"><div><b>${D.month_total}</b>sessions this month</div><div><b>${today.length}</b>sessions today</div></div>
   <div class="clock"><b>${now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</b><span>${now.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</span></div></div>
   <div class="tvmid">${lead}${spot}</div>
   <div class="tvcols">${groups.length?col(groups[0],0)+col(groups[1],1):'<div class="wrapup">That’s a wrap. No more sessions booked for today or tomorrow.</div>'}</div></div>
@@ -455,6 +498,10 @@ app.addEventListener('click',e=>{
   if(d.go){location.hash=d.go;return}
   if(d.auth){authMode=d.auth;authErr='';authMsg='';return render()}
   if(d.tab){V.tab=d.tab;return render()}
+  if(d.scope){V.scope=d.scope;V.filter='all';return render()}
+  if(d.roster){V.roster=d.roster;return render()}
+  if(d.sort){V.sort=V.sort.k===d.sort?{k:d.sort,dir:-V.sort.dir}:{k:d.sort,dir:1};return render()}
+  if(d.tpet)return trainerPetModal(T(d.tpet));
   if(d.f){V.filter=d.f;return render()}
   if(d.day){V.day=d.day;V.tab='day';return render()}
   if(d.slot){const[t,h]=d.slot.split('|');return modal(null,{trainer:t,hour:+h,date:V.day})}
@@ -467,7 +514,8 @@ app.addEventListener('click',e=>{
     if(role==='trainer'&&!tr){toast('Pick which trainer this login belongs to.',true);return}
     if(id===U.uid&&role!=='admin'){toast('You can’t remove your own admin access.',true);return}
     return act(()=>q(sb.from('profiles').update({role,trainer_id:tr}).eq('id',id)),'Login saved')}
-  if(d.id)return modal(S.sessions.find(s=>s.id===d.id));
+  if(d.id){const s=S.sessions.find(x=>x.id===d.id);if(s&&canEdit(s))return modal(s);const o=visible().find(x=>x.id===d.id);
+    if(o)toast(`That’s ${T(o.trainer).name}’s session with ${C(o.client)?.name||'a client'}. Only ${T(o.trainer).name} or an admin can change it.`);return}
   const a=d.act;if(!a)return;
   if(a==='logout'){viewAs=null;return sb.auth.signOut().then(()=>{U=null;V.tab='week';V.filter='all';render()})}
   if(a==='refresh')return act(async()=>{await whoAmI()});
@@ -479,7 +527,7 @@ app.addEventListener('click',e=>{
   if(a==='wk0'){V.week=satOf(new Date());return render()}
   if(a==='d-1'||a==='d1'){V.day=iso(addDays(parse(V.day),a==='d1'?1:-1));return ensureRange(parse(V.day)).then(render)}
   if(a==='d0'){V.day=iso(new Date());return render()}
-  if(a==='toggle'){const c=C(d.c);return act(()=>q(sb.from('clients').update({active:!c.active}).eq('id',c.id)))}
+  if(a==='toggle'){const c=C(d.c);return act(()=>isAdmin()?q(sb.from('clients').update({active:!c.active}).eq('id',c.id)):q(sb.rpc('set_client_active',{cid:c.id,on_roster:!c.active})),c.active?c.name+' moved to Inactive':c.name+' is active again')}
   if(a==='remove'){const t=T(d.t);if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again: clients go to Unassigned';return}
     return act(async()=>{await q(sb.from('clients').update({trainer_id:null}).eq('trainer_id',t.id));await q(sb.from('trainers').update({active:false}).eq('id',t.id))},'Trainer removed')}
   if(a==='savehours'){const t=T(me());const hrs={};[0,1,2,3,4,5,6].forEach(x=>{const on=document.getElementById('hd'+x).checked,s=+document.getElementById('hs'+x).value,en=+document.getElementById('he'+x).value;hrs[x]=on&&en>s?[s,en]:null});
