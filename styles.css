@@ -162,13 +162,14 @@ td select{padding:5px 8px;border-radius:8px;border:1px solid var(--ln);backgroun
 @keyframes bob{50%{transform:translateX(-50%) translateY(-4px) rotate(-8deg)}}
 @keyframes shine{0%{background-position:120% 0}60%,100%{background-position:-20% 0}}
 .bd{position:relative;overflow:hidden;animation:pop 2.8s ease-in-out infinite;animation-delay:var(--d,0s)}
-.bd svg{animation:wig 2.8s ease-in-out infinite;animation-delay:var(--d,0s)}
+.bd svg{animation:bdi 1.6s ease-in-out infinite alternate;animation-delay:var(--d,0s);transform-origin:50% 50%}
 .bd::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 30%,#ffffff40 50%,transparent 70%);background-size:300% 100%;animation:shine 2.8s ease-in-out infinite;animation-delay:var(--d,0s)}
 .lr .ns svg{animation:twk 2s ease-in-out infinite}
 @keyframes pop{0%,70%,100%{transform:scale(1)}80%{transform:scale(1.08)}90%{transform:scale(.98)}}
 @keyframes wig{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(-14deg) scale(1.2)}84%{transform:rotate(12deg) scale(1.2)}92%{transform:rotate(0)}}
 @keyframes twk{50%{opacity:.35}}
-@media(prefers-reduced-motion:reduce){.ldr.gold,.ldr.gold::after,.crown,.bd,.bd svg,.bd::after,.lr .ns svg{animation:none}}
+@keyframes bdi{from{transform:rotate(-10deg) scale(1)}to{transform:rotate(10deg) scale(1.18)}}
+/* No reduced-motion opt-out here: the gym TV computer may have Windows animations off, which froze the badges. */
 .tvtop h2 small{display:inline;font-family:Inter,sans-serif;font-size:.45em;color:#b9aea2;letter-spacing:0;margin-top:4px}
 .ldr{display:flex;align-items:center;gap:clamp(8px,.8vw,14px);background:#14110f;border-radius:16px;padding:8px clamp(12px,1.1vw,20px) 8px 8px;border:2px solid var(--m)}
 .medal{width:clamp(38px,3vw,56px);height:clamp(38px,3vw,56px);border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff8 0 18%,transparent 40%),var(--m);color:#14110f;display:grid;place-items:center;font-weight:700;font-size:clamp(18px,1.6vw,30px);flex:none}
@@ -185,7 +186,7 @@ td select{padding:5px 8px;border-radius:8px;border:1px solid var(--ln);backgroun
 .colh.live{color:#f19a72}
 .pulse{width:14px;height:14px;border-radius:50%;background:#f19a72;animation:pu 1.6s ease-in-out infinite}
 @keyframes pu{50%{opacity:.25}}
-@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:14px;align-content:start;padding:6px 8px 24px 0}
 .cc{background:color-mix(in srgb,var(--c) 26%,#14110f);border-left:8px solid var(--c);border-radius:14px;padding:clamp(10px,1vw,18px) clamp(12px,1.2vw,22px)}
 .cc b{display:block;font-size:clamp(30px,3vw,58px);font-weight:700;line-height:1.02;letter-spacing:-.01em;overflow-wrap:normal;word-break:normal}
@@ -338,3 +339,12 @@ th.num .sorth{flex-direction:row-reverse}
 .tpi{width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px}
 .spot .tpt{display:block;font-size:clamp(11px,.85vw,16px);letter-spacing:.14em;color:#ffd36b;font-weight:600;margin-bottom:2px}
 .spot .spf.tp .petimg{border-color:#ffd36b}
+/* Out of town */
+.outd{font-size:12px;font-weight:600;color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--sf));padding:3px 10px;border-bottom:1px solid var(--ln)}
+.outt{color:var(--warn);font-weight:600}
+.ci.off{border-color:var(--warn)}
+.ci.off .cih{background:color-mix(in srgb,var(--warn) 12%,var(--sf))}
+.offf{align-items:flex-end}
+.offf label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mu);font-weight:600}
+.offf .grow{flex:1 1 180px}
+.offl .cir:first-child{border-top:0}

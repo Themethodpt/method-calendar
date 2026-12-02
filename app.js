@@ -21,7 +21,7 @@ const configured=CFG.url&&CFG.anonKey&&window.supabase;
 const sb=configured?window.supabase.createClient(CFG.url,CFG.anonKey):null;
 
 // ---------- state ----------
-let S={trainers:[],clients:[],sessions:[],all:null,checkins:{},tvNames:'first',spotlight:null,profiles:[],totals:{},extra:{}};
+let S={trainers:[],clients:[],sessions:[],all:null,off:[],checkins:{},tvNames:'first',spotlight:null,profiles:[],totals:{},extra:{}};
 let U=null;          // {uid,email,name,role,trainer}
 let viewAs=null;     // admin previewing a trainer
 let range=null;      // loaded session date range
@@ -41,6 +41,10 @@ const everyone=()=>!!me()&&V.scope==='all';
 const visible=()=>!everyone()?mine():U.role==='admin'?S.sessions:(S.all||mine());
 const canEdit=s=>isAdmin()||(s&&s.trainer===me()&&S.sessions.some(x=>x.id===s.id));
 const cover=s=>{const c=C(s.client);return c&&c.trainer&&c.trainer!==s.trainer};
+const outOn=(tid,k)=>S.off.find(o=>o.trainer===tid&&o.from<=k&&k<=o.to);
+const outList=k=>S.trainers.filter(t=>t.active&&outOn(t.id,k));
+const rangeTxt=o=>{const a=parse(o.from),b=parse(o.to),f=d=>DOW[d.getDay()]+' '+md(d);return o.from===o.to?f(a):f(a)+' – '+f(b)};
+const offSess=o=>S.sessions.filter(s=>s.trainer===o.trainer&&s.date>=o.from&&s.date<=o.to);
 const short=n=>{const p=n.split(' ');return p[0]+(p[1]?' '+p[1][0]+'.':'')};
 
 function toast(msg,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),bad?6000:2600)}
@@ -77,6 +81,8 @@ async function load(){
   S.extra={};
   if(missing.length){const r=await q(sb.rpc('session_client_names',{ids:missing}));r.forEach(x=>S.extra[x.id]={name:x.name,trainer:x.trainer_id||''})}
   if(U.role==='admin')S.profiles=await q(sb.from('profiles').select('*').order('created_at'));
+  // Out-of-town days (time_off). Older databases without the table just show none.
+  try{S.off=(await q(sb.from('time_off').select('*').gte('end_date',iso(addDays(new Date(),-60))).order('start_date'))).map(o=>({id:o.id,trainer:o.trainer_id,from:o.start_date,to:o.end_date,note:o.note||''}))}catch(e){console.warn('time off unavailable',e);S.off=[]}
   // Everyone's sessions for a trainer's "Everyone" calendar. Older databases without all_sessions() fall back to own sessions.
   S.all=null;
   if(U.role==='trainer'){try{const r=await q(sb.rpc('all_sessions',{dfrom:range.from,dto:range.to}));
@@ -148,7 +154,7 @@ function stats(){
 
 function shell(){
   const admin=isAdmin();const t=me()&&T(me());
-  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['payroll','Payroll']]:[['week','Week'],['day','Day'],['clients','My clients'],['hours','My hours']];
+  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['payroll','Payroll']]:[['week','Week'],['day','Day'],['clients','My clients'],['hours','Hours & time off']];
   if(!tabs.some(x=>x[0]===V.tab))V.tab='week';
   const pend=admin?S.profiles.filter(p=>p.role==='pending').length:0;
   return`<div class="top"><div class="wrap"><div class="logo"><i>M</i><div>THE METHOD<small>Trainer schedule</small></div></div><span class="sp"></span>
@@ -158,12 +164,17 @@ function shell(){
   <div class="wrap"><div class="head"><div><h1>${admin?'Master calendar':esc(t.name)+'’s schedule'}</h1><p>${admin?'Every trainer, every session. Payroll weeks run Saturday to Friday.':'Only you can see this page. Your sessions and clients, Saturday to Friday.'}</p></div><span class="sp"></span>
   <div class="acts">${admin?`<button class="btn" data-act="addclient">Add client</button>`:`<button class="btn" data-tpet="${me()}">${t.pet&&petOK(t.pet)?`<img class="tpi" src="${esc(t.pet.photo)}" alt="">`+esc(t.pet.name)+', Trainer’s Pet':'+ My Trainer’s Pet'}</button>`}<button class="btn pri" data-act="new">+ Add appointment</button></div></div>
   ${pend?`<div class="ci" style="margin-bottom:12px"><div class="cih"><h3>${pend} new login${pend===1?'':'s'} waiting for approval</h3><p>Open <button class="linkbtn" data-tab="trainers">Trainers & logins</button> to approve and link them to a trainer.</p></div></div>`:''}
-  <div class="stats">${stats()}</div>${me()?checkin():''}
+  ${admin?offNotice():''}<div class="stats">${stats()}</div>${me()?checkin():''}
   <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${V.tab===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
   ${({week,day,clients,trainers,payroll,hours})[V.tab]()}
   <div class="foot">The Method · Trainer schedule <button class="btn sm" data-act="refresh">Refresh</button></div></div>`;
 }
 
+// Admin heads-up: who is out of town in the next 3 weeks, and how many of their sessions need covering.
+function offNotice(){const t0=iso(new Date()),t1=iso(addDays(new Date(),21));
+  const up=S.off.filter(o=>o.to>=t0&&o.from<=t1&&T(o.trainer).active!==false).sort((a,b)=>a.from.localeCompare(b.from));if(!up.length)return'';
+  return`<div class="ci off" style="margin-bottom:12px"><div class="cih"><h3>✈ Out of town in the next 3 weeks</h3><p>Sessions booked on these days need someone to cover them. Tap a trainer’s dates to open that day.</p></div>
+  ${up.map(o=>{const n=offSess(o).filter(s=>s.date>=t0).length;return`<div class="cir"><span class="dot" style="--c:${T(o.trainer).color}"></span><b>${esc(T(o.trainer).name)}</b><button class="linkbtn" data-day="${o.from<t0?t0:o.from}">${rangeTxt(o)}</button>${o.note?`<span class="muted">${esc(o.note)}</span>`:''}<span class="sp"></span>${n?`<span class="pill w">${n} session${n===1?'':'s'} to cover</span>`:'<span class="pill">Nothing booked</span>'}</div>`}).join('')}</div>`}
 function weekNav(){const w=V.week,e=addDays(w,6);return`<div class="nav"><button class="btn sm" data-act="wk-1">←</button><button class="btn sm" data-act="wk0">This week</button><button class="btn sm" data-act="wk1">→</button></div><span class="muted num" style="font-size:13px">Sat ${md(w)} – Fri ${md(e)}</span>`}
 function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt ${canEdit(s)?'':'ro'}" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()&&!everyone()?esc(s.type):esc(t.name)+' · '+esc(s.type)}</span></button>`}
 
@@ -175,7 +186,7 @@ function week(){
   const today=iso(new Date());
   return`<div class="panel"><div class="ph"><div><h2>${isAdmin()||everyone()?'Everyone’s appointments':'My appointments'}</h2><p>${everyone()?'The whole gym’s schedule. You can change only your own sessions.':'Tap a day for its hour-by-hour view. Tap a session to change or remove it.'}</p></div><span class="sp"></span>${scopeSw()}${weekNav()}</div>${chips}
   <div class="week">${[0,1,2,3,4,5,6].map(i=>{const d=addDays(V.week,i),k=iso(d);const list=ss.filter(s=>s.date===k).sort((a,b)=>a.hour-b.hour);
-  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${list.length} session${list.length===1?'':'s'}</small></div><b>${d.getDate()}</b></div><div class="dl">${list.map(card).join('')}${everyone()&&!isAdmin()?'':`<button class="add" data-new="${k}">+ Add</button>`}</div></div>`}).join('')}</div></div>`;
+  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${list.length} session${list.length===1?'':'s'}</small></div><b>${d.getDate()}</b></div>${(()=>{const o=(isAdmin()||everyone()?outList(k):me()&&outOn(me(),k)?[T(me())]:[]);return o.length?`<div class="outd">✈ Out: ${o.map(t=>esc(t.name)).join(', ')}</div>`:''})()}<div class="dl">${list.map(card).join('')}${everyone()&&!isAdmin()?'':`<button class="add" data-new="${k}">+ Add</button>`}</div></div>`}).join('')}</div></div>`;
 }
 
 function day(){
@@ -184,10 +195,10 @@ function day(){
   const cols=me()&&!everyone()?[T(me())]:S.trainers.filter(t=>t.active&&(t.hours[dw]||ss.some(s=>s.trainer===t.id)));
   const rows=CLOSE-OPEN;
   let g=`<div class="tl" style="grid-template-columns:5.6em repeat(${Math.max(1,cols.length)},minmax(150px,1fr));grid-template-rows:auto repeat(${rows*4},17px)"><div class="colh"></div>`;
-  cols.forEach((t,i)=>g+=`<div class="colh" style="grid-column:${i+2}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="muted" style="font-weight:400;font-size:12px">${t.hours[dw]?hh(t.hours[dw][0]).replace(':00','')+'–'+hh(t.hours[dw][1]).replace(':00',''):'off'}</span></div>`);
+  cols.forEach((t,i)=>g+=`<div class="colh" style="grid-column:${i+2}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)}<span class="muted" style="font-weight:400;font-size:12px">${outOn(t.id,k)?'<b class="outt">✈ Out of town</b>':t.hours[dw]?hh(t.hours[dw][0]).replace(':00','')+'–'+hh(t.hours[dw][1]).replace(':00',''):'off'}</span></div>`);
   const row=h=>Math.round((h-OPEN)*4)+2;
   for(let h=OPEN;h<CLOSE;h++){g+=`<div class="hr" style="grid-row:${row(h)} / span 4;grid-column:1">${hh(h)}</div>`;
-    cols.forEach((t,i)=>{const on=t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1],mineCol=!me()||t.id===me();QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on&&mineCol?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
+    cols.forEach((t,i)=>{const on=!outOn(t.id,k)&&t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1],mineCol=!me()||t.id===me();QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on&&mineCol?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
   ss.forEach(s=>{const i=cols.findIndex(t=>t.id===s.trainer);if(i<0)return;g+=`<div class="tlc" style="grid-row:${row(s.hour)} / span 4;grid-column:${i+2};display:flex;z-index:1;padding:1px 0">${card(s)}</div>`});
   g+='</div>';
   return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).${everyone()?' You can book and change only your own column.':''}</p></div><span class="sp"></span>${scopeSw()}
@@ -233,8 +244,9 @@ function trainers(){
   <div class="row"><span class="muted">Login</span><span>${loginOf(t).map(p=>esc(p.email)).join(', ')||'<span class="muted">Not linked yet</span>'}</span></div>
   <div class="row"><span class="muted">Works</span><span style="text-align:right">${hs(t)}</span></div>
   <div class="row"><span class="muted">This week</span><span>${wk.filter(s=>s.trainer===t.id).length} sessions · ${S.clients.filter(c=>c.trainer===t.id&&c.active).length} clients</span></div>
+  <div class="row"><span class="muted">Out of town</span><span style="text-align:right">${S.off.filter(o=>o.trainer===t.id&&o.to>=iso(new Date())).map(rangeTxt).join('<br>')||'<span class="muted">Nothing coming up</span>'}</span></div>
   <div class="row"><span class="muted">Trainer’s Pet</span><span>${t.pet?esc(t.pet.name):'<span class="muted">None yet</span>'}</span></div>
-  <div class="acts"><button class="btn sm" data-act="viewas" data-t="${t.id}">View as ${esc(t.name)}</button><button class="btn sm" data-tpet="${t.id}">Trainer’s Pet</button><button class="btn sm danger" data-act="remove" data-t="${t.id}">Remove</button></div></div>`).join('')}</div>
+  <div class="acts"><button class="btn sm" data-act="viewas" data-t="${t.id}">View as ${esc(t.name)}</button><button class="btn sm" data-tpet="${t.id}">Trainer’s Pet</button><button class="btn sm" data-offfor="${t.id}">Time off</button><button class="btn sm danger" data-act="remove" data-t="${t.id}">Remove</button></div></div>`).join('')}</div>
   <form class="form" id="tf"><input id="tn" placeholder="New trainer’s first name" required><button class="btn pri">Add trainer</button></form>
   <div class="ph" style="border-top:1px solid var(--ln)"><div><h2>Gym TV</h2><p>What the public screen shows for each session.</p></div><span class="sp"></span>
   <select id="tvn" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:15px">${[['first','Client first name only'],['full','Client full name'],['none','Trainer only, no client names']].map(([k,l])=>`<option value="${k}" ${S.tvNames===k?'selected':''}>${l}</option>`).join('')}</select><button class="btn" data-go="tv">Open TV display</button></div>
@@ -255,21 +267,27 @@ function hours(){
   const t=T(me());const hsel=(v,id)=>`<select id="${id}">${Array.from({length:CLOSE-OPEN+1},(_,i)=>OPEN+i).map(h=>`<option value="${h}" ${h===v?'selected':''}>${hh(h)}</option>`).join('')}</select>`;
   return`<div class="panel"><div class="ph"><div><h2>My working hours</h2><p>Set the hours you train each week. These shade your open slots on the day view.</p></div></div>
   <div class="scroll"><table class="hours"><tbody>${[6,0,1,2,3,4,5].map(d=>{const h=t.hours[d];return`<tr><td style="width:8em"><label><input type="checkbox" id="hd${d}" ${h?'checked':''}> ${DOW[d]}</label></td><td>${hsel(h?h[0]:6,'hs'+d)} <span class="muted">to</span> ${hsel(h?h[1]:12,'he'+d)}</td></tr>`}).join('')}</tbody></table></div>
-  <div class="form"><button class="btn pri" data-act="savehours">Save my hours</button></div></div>`;
+  <div class="form"><button class="btn pri" data-act="savehours">Save my hours</button></div></div>
+  ${offPanel(t)}`;
 }
+// Out of town: trainer adds the days they'll be away; admins see them on the calendar and in a heads-up box.
+function offPanel(t){const t0=iso(new Date());const mineO=S.off.filter(o=>o.trainer===t.id&&o.to>=t0);
+  return`<div class="panel" style="margin-top:16px"><div class="ph"><div><h2>✈ Out of town</h2><p>Add the days you’ll be away. Craig and Wyatt see them on the calendar so they can cover your clients, and nobody can book you on those days without a warning.</p></div></div>
+  ${mineO.length?`<div class="offl">${mineO.map(o=>{const n=offSess(o).length;return`<div class="cir"><b>${rangeTxt(o)}</b>${o.note?`<span class="muted">${esc(o.note)}</span>`:''}<span class="sp"></span>${n?`<span class="pill w">${n} session${n===1?'':'s'} booked</span>`:''}<button class="btn sm" data-deloff="${o.id}">Remove</button></div>`}).join('')}</div>`:'<p class="muted" style="padding:0 18px">No time away coming up.</p>'}
+  <form class="form offf" id="otf" data-t="${t.id}"><label>First day away<input type="date" id="ofs" min="${t0}" required></label><label>Last day away<input type="date" id="ofe" min="${t0}" required></label><label class="grow">Note (optional)<input id="ofn" placeholder="e.g. Family trip"></label><button class="btn pri">Add days away</button></form></div>`}
 
 const splitName=n=>{const p=n.trim().split(/\s+/);return{first_name:p.shift()||'',last_name:p.join(' ')}};
 const parseBday=v=>{const m=String(v||'').match(/(\d{1,2})\D+(\d{1,2})/);return m?pad(+m[1])+'-'+pad(+m[2]):null};
 // Pet fields shared by the add-client, edit-client and trainer pet forms.
 const petFields=c=>`<div class="two"><div class="fld"><label for="epn">Pet’s name</label><input id="epn" value="${esc(c.pet?.name||'')}" placeholder="e.g. Finn"></div>
   <div class="fld"><label for="ept">Kind of pet</label><input id="ept" value="${esc(c.pet?.type||'')}" placeholder="e.g. Labradoodle"></div></div>
-  <div class="fld"><label for="epp">Pet photo for the TV (a close-up of their face works best)</label><div class="petrow">${petOK(c.pet)?`<img src="${esc(c.pet.photo)}" alt="">`:''}<input type="file" id="epp" accept="image/*">${c.pet?'<label class="muted"><input type="checkbox" id="epx"> Remove pet</label>':''}</div><span id="epm" class="muted"></span></div>`;
+  <div class="fld"><label for="epp">Pet photo for the TV (a close-up of their face works best)</label><div class="petrow"><img id="eppv" src="${petOK(c.pet)?esc(c.pet.photo):''}" alt="" ${petOK(c.pet)?'':'hidden'}><input type="file" id="epp" accept="image/*">${c.pet?'<label class="muted"><input type="checkbox" id="epx"> Remove pet</label>':''}</div><span id="epm" class="muted"></span></div>`;
 // Returns the pet columns to save ({} = leave as is), or null after showing an error.
-async function readPet($,c){let ph=null;try{ph=await petPhoto($('epp').files[0])}catch(err){$('epm').textContent=err.message;return null}
+async function readPet($,c){const bad=m=>{$('epm').textContent=m;$('epm').className='err';$('epm').scrollIntoView({block:'center'});toast(m,true);return null};let ph=null;try{ph=await petPhoto($('epp').files[0])}catch(err){return bad(err.message+'. Try a different photo.')}
   const pn=$('epn').value.trim(),pt=$('ept').value.trim(),photo=ph||(c.pet&&c.pet.photo);
   if($('epx')&&$('epx').checked)return{pet_name:null,pet_type:null,pet_photo:null};
   if(pn&&photo)return{pet_name:pn,pet_type:pt||null,pet_photo:photo};
-  if(pn||ph){$('epm').textContent='Add both the pet’s name and a photo.';return null}return{}}
+  if(pn&&!photo)return bad('Add a photo of '+pn+' too.');if(ph&&!pn)return bad('Type the pet’s name too, then tap Save.');return{}}
 function newClientModal(){
   const ov=document.createElement('div');ov.className='ov';
   ov.innerHTML=`<form class="modal" id="cf"><h2>Add client</h2>
@@ -305,6 +323,14 @@ function trainerPetModal(t){
   $('tpf').onsubmit=async e=>{e.preventDefault();e.stopPropagation();const p=await readPet($,t);if(!p)return;if(!('pet_name' in p)){ov.remove();return}
     ov.remove();act(()=>q(sb.rpc('set_trainer_pet',{tid:t.id,pname:p.pet_name,ptype:p.pet_type,pphoto:p.pet_photo})),p.pet_name?'Trainer’s Pet saved':'Trainer’s Pet removed')};
 }
+function offModal(t){const ov=document.createElement('div');ov.className='ov';
+  ov.innerHTML=`<div class="modal"><h2>${esc(t.name)}’s time off</h2>${offPanel(t).replace('<div class="panel" style="margin-top:16px">','<div>')}<div class="mf"><span class="sp"></span><button type="button" class="btn" data-m="x">Close</button></div></div>`;
+  document.body.appendChild(ov);ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.m==='x')ov.remove()});
+  ov.addEventListener('click',e=>{const b=e.target.closest('[data-deloff]');if(b)delOff(b)});
+  ov.addEventListener('submit',e=>{e.preventDefault();addOff(e.target)})}
+function delOff(b){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to remove';return}document.querySelector('.ov')?.remove();act(()=>q(sb.from('time_off').delete().eq('id',b.dataset.deloff)),'Days away removed')}
+function addOff(f){const v=id=>(f.querySelector('#'+id)?.value||'').trim();const a=v('ofs'),z=v('ofe');if(!a||!z)return;if(z<a){toast('The last day can’t be before the first day.',true);return}
+  document.querySelector('.ov')?.remove();act(()=>q(sb.from('time_off').insert({trainer_id:f.dataset.t,start_date:a,end_date:z,note:v('ofn')||null})),'Days away saved')}
 function clientModal(c){
   const ov=document.createElement('div');ov.className='ov';const past=lifeTotal(c)-(c.prior||0);
   const bd=c.bday?(+c.bday.slice(0,2))+'/'+(+c.bday.slice(3)):'';
@@ -352,6 +378,7 @@ function modal(s,pre){
   const $=id=>ov.querySelector('#'+id);const trn=()=>admin?$('mt').value:tid;
   const check=()=>{const t=T(trn()),d=$('md').value,h=+$('mh').value,c=C($('mc').value)||remote.find(r=>r.id===$('mc').value);const w=[];
     if(d){const clash=S.sessions.find(x=>x!==s&&x.trainer===t.id&&x.date===d&&Math.abs(x.hour-h)<1);if(clash)w.push(`${esc(t.name)} already has ${esc(C(clash.client)?.name||'a client')} at ${hh(clash.hour)}, which overlaps this hour.`);
+      const oo=outOn(t.id,d);if(oo)w.push(`${esc(t.name)} is out of town ${rangeTxt(oo)}${oo.note?' ('+esc(oo.note)+')':''}.`);
       const hr=t.hours[parse(d).getDay()];if(!hr||h<hr[0]||h+1>hr[1])w.push(`This is outside ${esc(t.name)}’s working hours.`)}
     const ct=c&&(c.trainer_id||c.trainer);
     if(c&&((c.trainer&&c.trainer!==t.id&&S.trainers.some(x=>x.id===c.trainer))||(c.trainer&&!S.trainers.some(x=>x.id===c.trainer))))w.push(`Coverage: counts for ${esc(t.name)}’s payroll. ${esc(c.name)} stays on their regular trainer’s roster.`);
@@ -452,7 +479,7 @@ const FIGK=['squat','press','pullup','pushup','swing','lunge','curl'];
 let FIGN=0;
 function figFor(key){let h=0;for(const ch of String(key))h=(h*31+ch.charCodeAt(0))>>>0;const k=FIGK[FIGN++%FIGK.length];
   return`<svg class="fig" viewBox="0 0 48 48" aria-hidden="true">${FIGS[k]('-'+((h>>4)%18)/10+'s')}</svg>`}
-function petPhoto(file){return new Promise((ok,no)=>{if(!file)return ok(null);if(!/^image\//.test(file.type))return no(new Error('Please pick a photo'));const r=new FileReader();r.onerror=()=>no(r.error);r.onload=()=>{const im=new Image();im.onerror=()=>no(new Error('Could not read that photo'));im.onload=()=>{const m=360,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.84))};im.src=r.result};r.readAsDataURL(file)})}
+function petPhoto(file){return new Promise((ok,no)=>{if(!file)return ok(null);const r=new FileReader();r.onerror=()=>no(r.error);r.onload=()=>{const im=new Image();im.onerror=()=>no(new Error('Could not read that photo'));im.onload=()=>{const m=360,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.84))};im.src=r.result};r.readAsDataURL(file)})}
 function tv(){
   FIGN=new Date().getHours();
   const D=tvData;const TR=id=>D.trainers.find(t=>t.id===id)||{name:'',color:'#888'};
@@ -502,6 +529,8 @@ app.addEventListener('click',e=>{
   if(d.roster){V.roster=d.roster;return render()}
   if(d.sort){V.sort=V.sort.k===d.sort?{k:d.sort,dir:-V.sort.dir}:{k:d.sort,dir:1};return render()}
   if(d.tpet)return trainerPetModal(T(d.tpet));
+  if(d.offfor)return offModal(T(d.offfor));
+  if(d.deloff)return delOff(b);
   if(d.f){V.filter=d.f;return render()}
   if(d.day){V.day=d.day;V.tab='day';return render()}
   if(d.slot){const[t,h]=d.slot.split('|');return modal(null,{trainer:t,hour:+h,date:V.day})}
@@ -545,12 +574,16 @@ app.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;cons
       else if(authMode==='recovery'){const {error}=await sb.auth.updateUser({password:document.getElementById('ap').value});if(error)throw error;authMode='in';authMsg='Password saved.';await whoAmI();await load()}
     }catch(err){authErr=err.message==='Invalid login credentials'?'That email and password don’t match.':(err.message||String(err))}
     return render()}
+  if(f.id==='otf')return addOff(f);
   if(f.id==='tf'){const n=val('tn');if(!n)return;return act(()=>q(sb.from('trainers').insert({name:n,color:COLORS[S.trainers.length%COLORS.length]})),'Trainer added')}
 });
 app.addEventListener('change',e=>{const t=e.target;
   if(t.dataset.move)return act(()=>q(sb.from('clients').update({trainer_id:t.value||null}).eq('id',t.dataset.move)),'Client moved');
   if(t.id==='tvn')return act(()=>q(sb.from('settings').upsert({key:'tv_names',value:t.value})),'TV setting saved');
 });
+// Show the chosen pet photo right away so it's clear it was picked up.
+document.addEventListener('change',e=>{if(e.target.id!=='epp')return;const v=document.getElementById('eppv'),m=document.getElementById('epm');
+  petPhoto(e.target.files[0]).then(u=>{if(u&&v){v.src=u;v.hidden=false}if(m){m.textContent=u?'Photo ready. Tap Save to put it on the TV.':'';m.className='muted'}}).catch(err=>{if(m){m.textContent=err.message+'. Try a different photo.';m.className='err'}})});
 app.addEventListener('input',e=>{if(e.target.id==='q'){V.q=e.target.value;render();const x=document.getElementById('q');x.focus();x.setSelectionRange(x.value.length,x.value.length)}});
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#access_token')||location.hash.includes('type=recovery'))return;render()});
 
