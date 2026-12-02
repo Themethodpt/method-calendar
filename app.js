@@ -154,7 +154,7 @@ function stats(){
 
 function shell(){
   const admin=isAdmin();const t=me()&&T(me());
-  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['payroll','Payroll']]:[['week','Week'],['day','Day'],['clients','My clients'],['hours','Hours & time off']];
+  const tabs=admin?[['week','Week'],['day','Day'],['clients','Clients'],['trainers','Trainers & logins'],['out','Out of town'+(outCount()?` <em class="tabn">${outCount()}</em>`:'')],['payroll','Payroll']]:[['week','Week'],['day','Day'],['clients','My clients'],['hours','Hours & time off']];
   if(!tabs.some(x=>x[0]===V.tab))V.tab='week';
   const pend=admin?S.profiles.filter(p=>p.role==='pending').length:0;
   return`<div class="top"><div class="wrap"><div class="logo"><i>M</i><div>THE METHOD<small>Trainer schedule</small></div></div><span class="sp"></span>
@@ -166,14 +166,27 @@ function shell(){
   ${pend?`<div class="ci" style="margin-bottom:12px"><div class="cih"><h3>${pend} new login${pend===1?'':'s'} waiting for approval</h3><p>Open <button class="linkbtn" data-tab="trainers">Trainers & logins</button> to approve and link them to a trainer.</p></div></div>`:''}
   ${admin?offNotice():''}<div class="stats">${stats()}</div>${me()?checkin():''}
   <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${V.tab===k?'on':''}" data-tab="${k}">${l}</button>`).join('')}</div>
-  ${({week,day,clients,trainers,payroll,hours})[V.tab]()}
+  ${({week,day,clients,trainers,payroll,hours,out})[V.tab]()}
   <div class="foot">The Method · Trainer schedule <button class="btn sm" data-act="refresh">Refresh</button></div></div>`;
 }
 
 // Admin heads-up: who is out of town in the next 3 weeks, and how many of their sessions need covering.
+const outCount=()=>{const t0=iso(new Date());return S.off.filter(o=>o.to>=t0).length};
+// Admin "Out of town" tab: every trainer's time away (out now, coming up, recent), with the sessions that need covering.
+function out(){const t0=iso(new Date());const act=S.off.filter(o=>T(o.trainer).active!==false);
+  const now=act.filter(o=>o.from<=t0&&o.to>=t0),soon=act.filter(o=>o.from>t0),past=act.filter(o=>o.to<t0).reverse();
+  const days=o=>Math.round((parse(o.to)-parse(o.from))/864e5)+1;
+  const row=(o,showCover)=>{const ss=offSess(o).filter(s=>!showCover||s.date>=t0).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour);
+    return`<div class="outr"><div class="cir"><span class="dot" style="--c:${T(o.trainer).color}"></span><b>${esc(T(o.trainer).name)}</b><button class="linkbtn" data-day="${o.from<t0&&o.to>=t0?t0:o.from}">${rangeTxt(o)}</button><span class="muted">${days(o)} day${days(o)===1?'':'s'}${o.note?' · '+esc(o.note):''}</span><span class="sp"></span>
+    ${showCover?(ss.length?`<span class="pill w">${ss.length} session${ss.length===1?'':'s'} to cover</span>`:'<span class="pill">Nothing booked</span>'):''}<button class="btn sm" data-deloff="${o.id}">Remove</button></div>
+    ${showCover&&ss.length?`<div class="outs">${ss.map(s=>`<button class="appt" data-id="${s.id}" style="--c:${T(s.trainer).color}"><span class="t">${DOW[parse(s.date).getDay()]} ${md(parse(s.date))} · ${hh(s.hour)}</span><b>${esc(C(s.client)?.name||'Client')}</b><span>Tap to give this session to another trainer</span></button>`).join('')}</div>`:''}</div>`};
+  const sec=(h,list,cover,empty)=>`<div class="ph" style="border-top:1px solid var(--ln)"><div><h2>${h}</h2></div></div>${list.length?list.map(o=>row(o,cover)).join(''):`<p class="muted" style="padding:0 18px 14px">${empty}</p>`}`;
+  return`<div class="panel"><div class="ph"><div><h2>✈ Out of town</h2><p>Every trainer’s days away. Trainers add their own on Hours & time off; you can add them here too. Tap a booked session to switch it to whoever is covering.</p></div></div>
+  ${sec('Out now',now,true,'Nobody is out today.')}${sec('Coming up',soon,true,'No time away scheduled.')}${past.length?sec('Recently back',past.slice(0,10),false,''):''}
+  <form class="form offf" id="otf2"><label>Trainer<select id="oft">${S.trainers.filter(t=>t.active).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><label>First day away<input type="date" id="ofs" min="${t0}" required></label><label>Last day away<input type="date" id="ofe" min="${t0}" required></label><label class="grow">Note (optional)<input id="ofn" placeholder="e.g. Family trip"></label><button class="btn pri">Add days away</button></form></div>`}
 function offNotice(){const t0=iso(new Date()),t1=iso(addDays(new Date(),21));
   const up=S.off.filter(o=>o.to>=t0&&o.from<=t1&&T(o.trainer).active!==false).sort((a,b)=>a.from.localeCompare(b.from));if(!up.length)return'';
-  return`<div class="ci off" style="margin-bottom:12px"><div class="cih"><h3>✈ Out of town in the next 3 weeks</h3><p>Sessions booked on these days need someone to cover them. Tap a trainer’s dates to open that day.</p></div>
+  return`<div class="ci off" style="margin-bottom:12px"><div class="cih"><h3>✈ Out of town in the next 3 weeks</h3><p>Sessions booked on these days need someone to cover them. Tap a trainer’s dates to open that day, or see everything on the <button class="linkbtn" data-tab="out">Out of town</button> tab.</p></div>
   ${up.map(o=>{const n=offSess(o).filter(s=>s.date>=t0).length;return`<div class="cir"><span class="dot" style="--c:${T(o.trainer).color}"></span><b>${esc(T(o.trainer).name)}</b><button class="linkbtn" data-day="${o.from<t0?t0:o.from}">${rangeTxt(o)}</button>${o.note?`<span class="muted">${esc(o.note)}</span>`:''}<span class="sp"></span>${n?`<span class="pill w">${n} session${n===1?'':'s'} to cover</span>`:'<span class="pill">Nothing booked</span>'}</div>`}).join('')}</div>`}
 function weekNav(){const w=V.week,e=addDays(w,6);return`<div class="nav"><button class="btn sm" data-act="wk-1">←</button><button class="btn sm" data-act="wk0">This week</button><button class="btn sm" data-act="wk1">→</button></div><span class="muted num" style="font-size:13px">Sat ${md(w)} – Fri ${md(e)}</span>`}
 function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt ${canEdit(s)?'':'ro'}" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()&&!everyone()?esc(s.type):esc(t.name)+' · '+esc(s.type)}</span></button>`}
@@ -575,6 +588,7 @@ app.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;cons
     }catch(err){authErr=err.message==='Invalid login credentials'?'That email and password don’t match.':(err.message||String(err))}
     return render()}
   if(f.id==='otf')return addOff(f);
+  if(f.id==='otf2'){f.dataset.t=f.querySelector('#oft').value;return addOff(f)}
   if(f.id==='tf'){const n=val('tn');if(!n)return;return act(()=>q(sb.from('trainers').insert({name:n,color:COLORS[S.trainers.length%COLORS.length]})),'Trainer added')}
 });
 app.addEventListener('change',e=>{const t=e.target;
