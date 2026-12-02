@@ -478,7 +478,7 @@ const FIGK=['squat','press','pullup','pushup','swing','lunge','curl'];
 // Cards on screen use all 7 moves before any repeats (order shifts each hour for variety).
 let FIGN=0;
 function figFor(key){let h=0;for(const ch of String(key))h=(h*31+ch.charCodeAt(0))>>>0;const k=FIGK[FIGN++%FIGK.length];
-  return`<svg class="fig" viewBox="0 0 48 48" aria-hidden="true">${FIGS[k]('-'+((h>>4)%18)/10+'s')}</svg>`}
+  return`<svg class="fig" viewBox="0 0 48 48" aria-hidden="true">${FIGS[k]('-'+((h>>>4)%18)/10+'s')}</svg>`}
 function petPhoto(file){return new Promise((ok,no)=>{if(!file)return ok(null);const r=new FileReader();r.onerror=()=>no(r.error);r.onload=()=>{const im=new Image();im.onerror=()=>no(new Error('Could not read that photo'));im.onload=()=>{const m=360,s=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.84))};im.src=r.result};r.readAsDataURL(file)})}
 function tv(){
   FIGN=new Date().getHours();
