@@ -526,7 +526,7 @@ function tv(){
   const spot=mascotHTML(petRotation(pets,tpets));
   app.innerHTML=`<div class="tv"><div class="tvh"><h1 class="tvtitle"><span>Today at the</span><img class="tvlogo" src="img/method-wordmark.png" alt="Method"></h1>
   <div class="clock"><b>${now.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</b><span>${now.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</span></div></div>
-  <div class="tvmid">${lead}${spot}</div>
+  <div class="tvmid">${spot}${lead}</div>
   <div class="tvcols">${groups.length?col(groups[0],0)+col(groups[1],1):'<div class="wrapup">That’s a wrap. No more sessions booked for today or tomorrow.</div>'}</div></div>
   <button class="btn sm tvx" data-act="exittv">Exit TV</button>`;
   spotRotate();
