@@ -378,3 +378,5 @@ th.num .sorth{flex-direction:row-reverse}
 .fld[hidden]{display:none}
 .appt.con{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 8%,var(--sf)) 0 8px,color-mix(in srgb,var(--c) 16%,var(--sf)) 8px 16px);border-left-style:dashed}
 .appt.con b{color:color-mix(in srgb,var(--c) 70%,var(--ink))}
+.cico .hd{fill:currentColor;stroke:none}
+.cico .fl{opacity:.35}
