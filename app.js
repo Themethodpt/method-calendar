@@ -1,7 +1,16 @@
 {
 const CFG=window.METHOD_CONFIG||{};
 const COLORS=['#b5583a','#3f7d5a','#b08a2e','#5a5aa6','#3a7ca5','#c7783a','#6b7a3a','#a14f7a','#2f8f86','#8a5a3c','#7d6bb0','#5f7f99'];
-const TYPES=['Single session','Partner session','Assessment'];
+const TYPES=['Single session','Partner session','Assessment','Consult'];
+// Consult: an hour on a trainer's calendar with no client. Shows on the calendar and TV, never counts as a session.
+const CONSULT='Consult';
+const isCon=s=>s.type===CONSULT||!s.client;
+const real=l=>l.filter(s=>!isCon(s));
+// Consult icon: dots "type" in one speech bubble, then the reply bubble pops (same line style as the TV workout figures).
+const CONSULT_SVG=(()=>{const dot=(x,b)=>`<circle cx="${x}" cy="17.5" r="2" class="pl"><animateTransform attributeName="transform" type="translate" values="0 0;0 -3;0 0;0 0" keyTimes="0;.15;.3;1" dur="1.6s" begin="${b}s" repeatCount="indefinite"/></circle>`;
+  return`<path d="M5 9h22a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H14l-6 5v-5H5a3 3 0 0 1-3-3V12a3 3 0 0 1 3-3z"/>${dot(10,0)}${dot(16,.2)}${dot(22,.4)}<g><animateTransform attributeName="transform" type="scale" values="1;1;1.08;1" keyTimes="0;.55;.7;1" dur="1.6s" repeatCount="indefinite" additive="sum"/><path d="M33 21h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-1v4l-5-4h-4a3 3 0 0 1-3-3"/><path d="M35 27h7M35 31h4"/></g>`})();
+const conIcon=()=>`<svg class="cico" viewBox="0 0 48 48" aria-hidden="true">${CONSULT_SVG}</svg>`;
+const sName=s=>isCon(s)?'a consult':(C(s.client)?.name||'a client');
 const DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const OPEN=5,CLOSE=21;
 const pad=n=>String(n).padStart(2,'0');
@@ -40,7 +49,7 @@ const mine=()=>S.sessions.filter(s=>me()?s.trainer===me():true);
 const everyone=()=>!!me()&&V.scope==='all';
 const visible=()=>!everyone()?mine():U.role==='admin'?S.sessions:(S.all||mine());
 const canEdit=s=>isAdmin()||(s&&s.trainer===me()&&S.sessions.some(x=>x.id===s.id));
-const cover=s=>{const c=C(s.client);return c&&c.trainer&&c.trainer!==s.trainer};
+const cover=s=>{const c=!isCon(s)&&C(s.client);return c&&c.trainer&&c.trainer!==s.trainer};
 const outOn=(tid,k)=>S.off.find(o=>o.trainer===tid&&o.from<=k&&k<=o.to);
 const outList=k=>S.trainers.filter(t=>t.active&&outOn(t.id,k));
 const rangeTxt=o=>{const a=parse(o.from),b=parse(o.to),f=d=>DOW[d.getDay()]+' '+md(d);return o.from===o.to?f(a):f(a)+' – '+f(b)};
@@ -87,7 +96,7 @@ async function load(){
   S.all=null;
   if(U.role==='trainer'){try{const r=await q(sb.rpc('all_sessions',{dfrom:range.from,dto:range.to}));
     S.all=r.map(x=>({id:x.id,date:x.date,hour:+x.hour,client:x.client_id,trainer:x.trainer_id,type:x.type}));
-    r.forEach(x=>{if(!S.clients.some(c=>c.id===x.client_id)&&!S.extra[x.client_id])S.extra[x.client_id]={name:x.client_name,trainer:x.client_trainer||''}})}catch(e){console.warn('Everyone calendar unavailable',e);S.all=null}}
+    r.forEach(x=>{if(x.client_id&&!S.clients.some(c=>c.id===x.client_id)&&!S.extra[x.client_id])S.extra[x.client_id]={name:x.client_name,trainer:x.client_trainer||''}})}catch(e){console.warn('Everyone calendar unavailable',e);S.all=null}}
 }
 async function ensureRange(d){
   const k=iso(d),k2=iso(addDays(d,7));
@@ -148,8 +157,8 @@ function stats(){
   const wk=mine().filter(s=>inWeek(s,V.week));
   const st=(b,s)=>`<div class="stat"><b>${b}</b><span>${s}</span></div>`;
   if(me()){const mc=S.clients.filter(c=>c.trainer===me()&&c.active).length;const nx=mine().filter(s=>s.date>iso(new Date())||(s.date===iso(new Date())&&s.hour>=new Date().getHours()+new Date().getMinutes()/60)).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour)[0];
-    return st(wk.length,'My sessions this payroll week')+st(wk.filter(cover).length,'Coverage sessions this week')+st(mc,'Clients on my roster')+st(nx?DOW[parse(nx.date).getDay()]+' '+hh(nx.hour):'None','Next session'+(nx?' · '+esc(C(nx.client)?.name||''):''))}
-  return st(S.clients.filter(c=>c.active).length,'Active clients on roster')+st(S.trainers.filter(t=>t.active).length,'Trainers')+st(wk.length,'Sessions this payroll week')+st(needs(null).length,'Clients still needing a weekly check-in');
+    const cn=wk.length-real(wk).length;return st(real(wk).length,'My sessions this payroll week'+(cn?` · plus ${cn} consult${cn===1?'':'s'}`:''))+st(wk.filter(cover).length,'Coverage sessions this week')+st(mc,'Clients on my roster')+st(nx?DOW[parse(nx.date).getDay()]+' '+hh(nx.hour):'None','Next session'+(nx?' · '+(isCon(nx)?'Consult':esc(C(nx.client)?.name||'')):''))}
+  return st(S.clients.filter(c=>c.active).length,'Active clients on roster')+st(S.trainers.filter(t=>t.active).length,'Trainers')+st(real(wk).length,'Sessions this payroll week')+st(needs(null).length,'Clients still needing a weekly check-in');
 }
 
 function shell(){
@@ -179,7 +188,7 @@ function out(){const t0=iso(new Date());const act=S.off.filter(o=>T(o.trainer).a
   const row=(o,showCover)=>{const ss=offSess(o).filter(s=>!showCover||s.date>=t0).sort((a,b)=>a.date.localeCompare(b.date)||a.hour-b.hour);
     return`<div class="outr"><div class="cir"><span class="dot" style="--c:${T(o.trainer).color}"></span><b>${esc(T(o.trainer).name)}</b><button class="linkbtn" data-day="${o.from<t0&&o.to>=t0?t0:o.from}">${rangeTxt(o)}</button><span class="muted">${days(o)} day${days(o)===1?'':'s'}${o.note?' · '+esc(o.note):''}</span><span class="sp"></span>
     ${showCover?(ss.length?`<span class="pill w">${ss.length} session${ss.length===1?'':'s'} to cover</span>`:'<span class="pill">Nothing booked</span>'):''}<button class="btn sm" data-deloff="${o.id}">Remove</button></div>
-    ${showCover&&ss.length?`<div class="outs">${ss.map(s=>`<button class="appt" data-id="${s.id}" style="--c:${T(s.trainer).color}"><span class="t">${DOW[parse(s.date).getDay()]} ${md(parse(s.date))} · ${hh(s.hour)}</span><b>${esc(C(s.client)?.name||'Client')}</b><span>Tap to give this session to another trainer</span></button>`).join('')}</div>`:''}</div>`};
+    ${showCover&&ss.length?`<div class="outs">${ss.map(s=>`<button class="appt" data-id="${s.id}" style="--c:${T(s.trainer).color}"><span class="t">${DOW[parse(s.date).getDay()]} ${md(parse(s.date))} · ${hh(s.hour)}</span><b>${isCon(s)?'Consult':esc(C(s.client)?.name||'Client')}</b><span>Tap to give this session to another trainer</span></button>`).join('')}</div>`:''}</div>`};
   const sec=(h,list,cover,empty)=>`<div class="ph" style="border-top:1px solid var(--ln)"><div><h2>${h}</h2></div></div>${list.length?list.map(o=>row(o,cover)).join(''):`<p class="muted" style="padding:0 18px 14px">${empty}</p>`}`;
   return`<div class="panel"><div class="ph"><div><h2>✈ Out of town</h2><p>Every trainer’s days away. Trainers add their own on Hours & time off; you can add them here too. Tap a booked session to switch it to whoever is covering.</p></div></div>
   ${sec('Out now',now,true,'Nobody is out today.')}${sec('Coming up',soon,true,'No time away scheduled.')}${past.length?sec('Recently back',past.slice(0,10),false,''):''}
@@ -189,17 +198,17 @@ function offNotice(){const t0=iso(new Date()),t1=iso(addDays(new Date(),21));
   return`<div class="ci off" style="margin-bottom:12px"><div class="cih"><h3>✈ Out of town in the next 3 weeks</h3><p>Sessions booked on these days need someone to cover them. Tap a trainer’s dates to open that day, or see everything on the <button class="linkbtn" data-tab="out">Out of town</button> tab.</p></div>
   ${up.map(o=>{const n=offSess(o).filter(s=>s.date>=t0).length;return`<div class="cir"><span class="dot" style="--c:${T(o.trainer).color}"></span><b>${esc(T(o.trainer).name)}</b><button class="linkbtn" data-day="${o.from<t0?t0:o.from}">${rangeTxt(o)}</button>${o.note?`<span class="muted">${esc(o.note)}</span>`:''}<span class="sp"></span>${n?`<span class="pill w">${n} session${n===1?'':'s'} to cover</span>`:'<span class="pill">Nothing booked</span>'}</div>`}).join('')}</div>`}
 function weekNav(){const w=V.week,e=addDays(w,6);return`<div class="nav"><button class="btn sm" data-act="wk-1">←</button><button class="btn sm" data-act="wk0">This week</button><button class="btn sm" data-act="wk1">→</button></div><span class="muted num" style="font-size:13px">Sat ${md(w)} – Fri ${md(e)}</span>`}
-function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt ${canEdit(s)?'':'ro'}" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()&&!everyone()?esc(s.type):esc(t.name)+' · '+esc(s.type)}</span></button>`}
+function card(s){const t=T(s.trainer),c=C(s.client);return`<button class="appt ${canEdit(s)?'':'ro'}${isCon(s)?' con':''}" data-id="${s.id}" style="--c:${t.color}"><span class="t">${hh(s.hour)}</span><b>${isCon(s)?conIcon()+'Consult':esc(c?c.name:'Client')}${cover(s)?'<span class="tag">Cover</span>':''}</b><span>${me()&&!everyone()?(isCon(s)?'Not a session':esc(s.type)):esc(t.name)+' · '+esc(s.type)}</span></button>`}
 
 // "My calendar" / "Everyone" switch for trainers on the Week and Day tabs.
 function scopeSw(){if(!me())return'';return`<div class="seg"><button class="${V.scope==='mine'?'on':''}" data-scope="mine">My calendar</button><button class="${V.scope==='all'?'on':''}" data-scope="all">Everyone</button></div>`}
 function week(){
   const all=visible().filter(s=>inWeek(s,V.week));const ss=V.filter==='all'?all:all.filter(s=>s.trainer===V.filter);
-  const chips=isAdmin()||everyone()?`<div class="chips"><button class="chip ${V.filter==='all'?'on':''}" data-f="all">Everyone <em>${all.length}</em></button>${S.trainers.filter(t=>t.active).map(t=>`<button class="chip ${V.filter===t.id?'on':''}" data-f="${t.id}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)} <em>${all.filter(s=>s.trainer===t.id).length}</em></button>`).join('')}</div>`:'';
+  const chips=isAdmin()||everyone()?`<div class="chips"><button class="chip ${V.filter==='all'?'on':''}" data-f="all">Everyone <em>${real(all).length}</em></button>${S.trainers.filter(t=>t.active).map(t=>`<button class="chip ${V.filter===t.id?'on':''}" data-f="${t.id}"><span class="dot" style="--c:${t.color}"></span>${esc(t.name)} <em>${real(all).filter(s=>s.trainer===t.id).length}</em></button>`).join('')}</div>`:'';
   const today=iso(new Date());
   return`<div class="panel"><div class="ph"><div><h2>${isAdmin()||everyone()?'Everyone’s appointments':'My appointments'}</h2><p>${everyone()?'The whole gym’s schedule. You can change only your own sessions.':'Tap a day for its hour-by-hour view. Tap a session to change or remove it.'}</p></div><span class="sp"></span>${scopeSw()}${weekNav()}</div>${chips}
   <div class="week">${[0,1,2,3,4,5,6].map(i=>{const d=addDays(V.week,i),k=iso(d);const list=ss.filter(s=>s.date===k).sort((a,b)=>a.hour-b.hour);
-  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${list.length} session${list.length===1?'':'s'}</small></div><b>${d.getDate()}</b></div>${(()=>{const o=(isAdmin()||everyone()?outList(k):me()&&outOn(me(),k)?[T(me())]:[]);return o.length?`<div class="outd">✈ Out: ${o.map(t=>esc(t.name)).join(', ')}</div>`:''})()}<div class="dl">${list.map(card).join('')}${everyone()&&!isAdmin()?'':`<button class="add" data-new="${k}">+ Add</button>`}</div></div>`}).join('')}</div></div>`;
+  return`<div class="day ${k===today?'today':''}"><div class="dh" data-day="${k}"><div>${DOW[d.getDay()]}<small>${(n=>n+' session'+(n===1?'':'s'))(real(list).length)}</small></div><b>${d.getDate()}</b></div>${(()=>{const o=(isAdmin()||everyone()?outList(k):me()&&outOn(me(),k)?[T(me())]:[]);return o.length?`<div class="outd">✈ Out: ${o.map(t=>esc(t.name)).join(', ')}</div>`:''})()}<div class="dl">${list.map(card).join('')}${everyone()&&!isAdmin()?'':`<button class="add" data-new="${k}">+ Add</button>`}</div></div>`}).join('')}</div></div>`;
 }
 
 function day(){
@@ -214,7 +223,7 @@ function day(){
     cols.forEach((t,i)=>{const on=!outOn(t.id,k)&&t.hours[dw]&&h>=t.hours[dw][0]&&h<t.hours[dw][1],mineCol=!me()||t.id===me();QS.forEach(q=>{g+=`<div class="slot q${q*4} ${on?'':'off'}" style="grid-row:${row(h+q)};grid-column:${i+2}" ${on&&mineCol?`data-slot="${t.id}|${h+q}" title="${hh(h+q)}"`:''}></div>`})})}
   ss.forEach(s=>{const i=cols.findIndex(t=>t.id===s.trainer);if(i<0)return;g+=`<div class="tlc" style="grid-row:${row(s.hour)} / span 4;grid-column:${i+2};display:flex;z-index:1;padding:1px 0">${card(s)}</div>`});
   g+='</div>';
-  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${ss.length} sessions. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).${everyone()?' You can book and change only your own column.':''}</p></div><span class="sp"></span>${scopeSw()}
+  return`<div class="panel"><div class="ph"><div><h2>${d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</h2><p>${real(ss).length} sessions${ss.length>real(ss).length?` and ${ss.length-real(ss).length} consult${ss.length-real(ss).length===1?'':'s'}`:''}. Striped hours are outside a trainer’s working hours. Tap an open time to book it (each hour has :00, :15, :30 and :45).${everyone()?' You can book and change only your own column.':''}</p></div><span class="sp"></span>${scopeSw()}
   <div class="nav"><button class="btn sm" data-act="d-1">←</button><button class="btn sm" data-act="d0">Today</button><button class="btn sm" data-act="d1">→</button></div></div><div class="scroll">${g}</div></div>`;
 }
 
@@ -267,13 +276,13 @@ function trainers(){
 }
 
 function payroll(){
-  const wk=S.sessions.filter(s=>inWeek(s,V.week));
-  const rows=S.trainers.filter(t=>t.active).map(t=>{const m=wk.filter(s=>s.trainer===t.id);return{t,n:m.length,cv:m.filter(cover).length,given:wk.filter(s=>s.trainer!==t.id&&C(s.client)?.trainer===t.id).length}}).sort((a,b)=>b.n-a.n);
+  const wa=S.sessions.filter(s=>inWeek(s,V.week)),wk=real(wa);
+  const rows=S.trainers.filter(t=>t.active).map(t=>{const m=wk.filter(s=>s.trainer===t.id);return{t,n:m.length,con:wa.filter(s=>isCon(s)&&s.trainer===t.id).length,cv:m.filter(cover).length,given:wk.filter(s=>s.trainer!==t.id&&C(s.client)?.trainer===t.id).length}}).sort((a,b)=>b.n-a.n);
   const mx=Math.max(1,...rows.map(r=>r.n));
-  return`<div class="panel"><div class="ph"><div><h2>Payroll week</h2><p>Sessions count for the trainer who ran them, including coverage. Clients stay on their regular trainer’s roster.</p></div><span class="sp"></span>${weekNav()}</div>
-  <div class="scroll"><table><thead><tr><th>Trainer</th><th class="num">Sessions</th><th class="num">Covered for others</th><th class="num hide-s">Covered by others</th><th style="width:38%" class="hide-s"></th></tr></thead><tbody>
-  ${rows.map(r=>`<tr><td><span class="dot" style="--c:${r.t.color}"></span> ${esc(r.t.name)}</td><td class="num"><b>${r.n}</b></td><td class="num">${r.cv}</td><td class="num hide-s">${r.given}</td><td class="hide-s"><div class="bar" style="--c:${r.t.color};width:${r.n/mx*100}%"></div></td></tr>`).join('')}
-  <tr><td><b>Total</b></td><td class="num"><b>${wk.length}</b></td><td></td><td class="hide-s"></td><td class="hide-s"></td></tr></tbody></table></div></div>`;
+  return`<div class="panel"><div class="ph"><div><h2>Payroll week</h2><p>Sessions count for the trainer who ran them, including coverage. Clients stay on their regular trainer’s roster. Consults are listed but don’t count as sessions.</p></div><span class="sp"></span>${weekNav()}</div>
+  <div class="scroll"><table><thead><tr><th>Trainer</th><th class="num">Sessions</th><th class="num">Covered for others</th><th class="num hide-s">Covered by others</th><th class="num">Consults <span class="muted" style="font-weight:400">(not counted)</span></th><th style="width:38%" class="hide-s"></th></tr></thead><tbody>
+  ${rows.map(r=>`<tr><td><span class="dot" style="--c:${r.t.color}"></span> ${esc(r.t.name)}</td><td class="num"><b>${r.n}</b></td><td class="num">${r.cv}</td><td class="num hide-s">${r.given}</td><td class="num muted">${r.con}</td><td class="hide-s"><div class="bar" style="--c:${r.t.color};width:${r.n/mx*100}%"></div></td></tr>`).join('')}
+  <tr><td><b>Total</b></td><td class="num"><b>${wk.length}</b></td><td></td><td class="hide-s"></td><td class="num muted">${wa.length-wk.length}</td><td class="hide-s"></td></tr></tbody></table></div></div>`;
 }
 
 function hours(){
@@ -381,16 +390,16 @@ function modal(s,pre){
   const cur=s?+s.hour:pre.hour||9;const hsel=Array.from({length:(CLOSE-OPEN)*4},(_,i)=>OPEN+i/4).map(h=>`<option value="${h}" ${cur===h?'selected':''}>${hh(h)}</option>`).join('');
   ov.innerHTML=`<form class="modal" id="mf"><h2>${s?'Change appointment':'New appointment'}</h2><p class="muted" style="padding:0 20px;margin:0;font-size:13px">Appointments are one hour.</p>
   <div class="fld"><label for="mt">Trainer</label>${admin?`<select id="mt">${S.trainers.filter(t=>t.active).map(t=>`<option value="${t.id}" ${t.id===tid?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:`<input id="mt" value="${esc(T(tid).name)}" disabled>`}</div>
-  <div class="fld"><label for="mcq">Client</label><input id="mcq" placeholder="Type a name to search" autocomplete="off" value="${esc(nameOf(pickC))}"><input type="hidden" id="mc" value="${pickC}"><div class="cl" id="cl">${build(tid,'')}</div></div>
+  <div class="fld" id="mcf"><label for="mcq">Client</label><input id="mcq" placeholder="Type a name to search" autocomplete="off" value="${esc(nameOf(pickC))}"><input type="hidden" id="mc" value="${pickC}"><div class="cl" id="cl">${build(tid,'')}</div></div>
   <div class="two"><div class="fld"><label for="md">Date</label><input id="md" type="date" value="${s?s.date:pre.date||iso(new Date())}" required></div><div class="fld"><label for="mh">Time</label><select id="mh">${hsel}</select></div></div>
-  <div class="two"><div class="fld"><label for="my">Type</label><select id="my">${TYPES.map(x=>`<option ${s&&s.type===x?'selected':''}>${x}</option>`).join('')}</select></div>
+  <div class="two"><div class="fld"><label for="my">Type</label><select id="my">${TYPES.map(x=>`<option ${(s?s.type:pre.type)===x?'selected':''}>${x}</option>`).join('')}</select></div>
   ${s?'':`<div class="fld"><label for="mr">Repeat</label><select id="mr"><option value="1">Just once</option><option value="4">Weekly, 4 weeks</option><option value="8">Weekly, 8 weeks</option><option value="12">Weekly, 12 weeks</option></select></div>`}</div>
   <div id="mw"></div>
   <div class="mf">${s?`<button type="button" class="btn danger" data-m="del">Remove</button>`:''}<span class="sp"></span><button type="button" class="btn" data-m="x">Cancel</button><button class="btn pri">${s?'Save changes':'Book it'}</button></div></form>`;
   document.body.appendChild(ov);
   const $=id=>ov.querySelector('#'+id);const trn=()=>admin?$('mt').value:tid;
   const check=()=>{const t=T(trn()),d=$('md').value,h=+$('mh').value,c=C($('mc').value)||remote.find(r=>r.id===$('mc').value);const w=[];
-    if(d){const clash=S.sessions.find(x=>x!==s&&x.trainer===t.id&&x.date===d&&Math.abs(x.hour-h)<1);if(clash)w.push(`${esc(t.name)} already has ${esc(C(clash.client)?.name||'a client')} at ${hh(clash.hour)}, which overlaps this hour.`);
+    if(d){const clash=S.sessions.find(x=>x!==s&&x.trainer===t.id&&x.date===d&&Math.abs(x.hour-h)<1);if(clash)w.push(`${esc(t.name)} already has ${esc(sName(clash))} at ${hh(clash.hour)}, which overlaps this hour.`);
       const oo=outOn(t.id,d);if(oo)w.push(`${esc(t.name)} is out of town ${rangeTxt(oo)}${oo.note?' ('+esc(oo.note)+')':''}.`);
       const hr=t.hours[parse(d).getDay()];if(!hr||h<hr[0]||h+1>hr[1])w.push(`This is outside ${esc(t.name)}’s working hours.`)}
     const ct=c&&(c.trainer_id||c.trainer);
@@ -402,15 +411,18 @@ function modal(s,pre){
   if(admin)$('mt').onchange=()=>{relist();check()};
   $('mcq').addEventListener('input',()=>{pickC='';$('mc').value='';relist();check();searchRemote()});
   $('cl').addEventListener('click',e=>{const b=e.target.closest('[data-pc]');if(!b)return;pickC=b.dataset.pc;$('mc').value=pickC;$('mcq').value=nameOf(pickC);relist();check()});
-  ['md','mh'].forEach(i=>$(i).addEventListener('change',check));check();
+  const conMode=()=>{const on=$('my').value===CONSULT;$('mcf').hidden=on;if(on){pickC='';$('mc').value='';$('mcq').value=''}check()};
+  $('my').addEventListener('change',conMode);
+  ['md','mh'].forEach(i=>$(i).addEventListener('change',check));conMode();
   const close=()=>ov.remove();
   ov.addEventListener('click',e=>{if(e.target===ov)close();const m=e.target.dataset.m;if(m==='x')close();
     if(m==='del'){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tap again to remove';return}close();act(()=>q(sb.from('sessions').delete().eq('id',s.id)),'Session removed')}});
   $('mf').onsubmit=e=>{e.preventDefault();const v={trainer_id:trn(),client_id:$('mc').value,date:$('md').value,hour:+$('mh').value,type:$('my').value};
-    if(!v.client_id){$('mw').innerHTML='<div class="warn">Pick a client from the list first.</div>';return}if(!v.date)return;
+    if(v.type===CONSULT)v.client_id=null;
+    else if(!v.client_id){$('mw').innerHTML='<div class="warn">Pick a client from the list first, or set Type to Consult.</div>';return}if(!v.date)return;
     close();
     if(s)act(()=>q(sb.from('sessions').update(v).eq('id',s.id)),'Session saved');
-    else{const n=+$('mr').value;const rows=Array.from({length:n},(_,i)=>({...v,date:iso(addDays(parse(v.date),i*7))}));act(()=>q(sb.from('sessions').insert(rows)),n>1?`Booked ${n} weekly sessions`:'Session booked')}};
+    else{const n=+$('mr').value;const rows=Array.from({length:n},(_,i)=>({...v,date:iso(addDays(parse(v.date),i*7))}));act(()=>q(sb.from('sessions').insert(rows)),v.type===CONSULT?(n>1?`Booked ${n} weekly consults`:'Consult booked'):n>1?`Booked ${n} weekly sessions`:'Session booked')}};
 }
 
 // ---------- TV ----------
@@ -509,13 +521,14 @@ function tv(){
   groups.forEach(g=>{g.times=[...new Set(g.list.map(s=>+s.hour))];g.mixed=g.times.length>1});
   const span=g=>{const a=g.times[0],b=g.times[g.times.length-1];if(a===b)return hs(a);const pa=hh(a).slice(-2),pb=hh(b).slice(-2);return(pa===pb?hs(a).slice(0,-3):hs(a))+' – '+hs(b)};
   const lab=(g,i)=>g.date===tm?(i===0||groups[i-1].date!==tm?'Tomorrow · ':'')+span(g):span(g);
-  const card=(s,g)=>{const t=TR(s.trainer),n=s.name,b=n?tvBadges(s):[];const tr=n?tierOf(s.n):0;const label=n||t.name;
+  const card=(s,g)=>{if(s.consult){const t=TR(s.trainer);return`<div class="cc cons" style="--c:${t.color}">${g&&g.mixed?`<span class="tm">${hh(s.hour).slice(0,-3)}</span>`:''}<b>Consult</b><span class="wt">w/ ${esc(t.name)}<svg class="fig con" viewBox="0 0 48 48" aria-hidden="true">${CONSULT_SVG}</svg></span></div>`}
+    const t=TR(s.trainer),n=s.name,b=n?tvBadges(s):[];const tr=n?tierOf(s.n):0;const label=n||t.name;
     return`<div class="cc ${tr?'t'+tr:''}" style="--c:${t.color}">${g&&g.mixed?`<span class="tm">${hh(s.hour).slice(0,-3)}</span>`:''}${tr?`<em class="club">${tr}00 Club</em>`:''}<b class="${label.length>12?'xl':label.length>8?'lg':''}">${esc(label)}</b>${n?`<span class="wt">w/ ${esc(t.name)}${figFor(n+'|'+t.name)}</span>`:''}${b.length?`<div class="bdg">${b.map(([ic,tx,col],j)=>`<span class="bd" style="--b:${col};--d:${((s.hour*7+j*5+s.i)%9)*.3}s"><svg viewBox="0 0 24 24">${ICON[ic]}</svg>${tx}</span>`).join('')}</div>`:''}</div>`};
   const col=(g,i)=>{if(!g)return'<div class="col"></div>';const live=!!g.live;
     return`<div class="col ${g.list.length>6?'many':g.list.length<=3?'one':''}"><div class="colh ${live?'live':''}">${live?'<span class="pulse"></span>Training now · ':i===0?'Training next · ':groups[0]&&groups[0].live?'Training next · ':'Coming up · '}${lab(g,i)}</div><div class="cards">${g.list.map(s=>card(s,g)).join('')}</div></div>`};
   const rest=groups.slice(2,8);
   const later=`<div class="col"><div class="colh">Later</div><div class="legend"><span><i style="background:#1d7a58"></i>100 Club</span><span><i style="background:#3561d8"></i>200 Club</span><span><i style="background:#c9952a"></i>300 Club</span></div><div class="later">${rest.length?rest.map((g,j)=>`${g.date===tm&&(j===0?groups[1].date!==tm:rest[j-1].date!==tm)?'<div class="lrd">Tomorrow</div>':''}<div class="lr"><div class="h">${hs(g.hour)}</div><div class="ns">${g.list.map(s=>`<span class="${s.name?'k'+tierOf(s.n):''}" style="--c:${TR(s.trainer).color}"><i></i>${esc(s.name||TR(s.trainer).name)}${s.name?tvBadges(s).map(([ic,,c])=>`<svg viewBox="0 0 24 24" style="--b:${c}">${ICON[ic]}</svg>`).join(''):''}</span>`).join('')}</div></div>`).join(''):'<div class="muted" style="font-size:22px">Nothing else booked yet.</div>'}</div></div>`;
-  const cnt={};today.forEach(s=>cnt[s.trainer]=(cnt[s.trainer]||0)+1);
+  const cnt={};today.filter(s=>!s.consult).forEach(s=>cnt[s.trainer]=(cnt[s.trainer]||0)+1);
   const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]||TR(a[0]).name.localeCompare(TR(b[0]).name)).slice(0,3);
   const lead=`<div class="tvtop"><h2>Top trainers today<small>Most sessions on the schedule</small></h2>${top.length?'':'<p class="ldr0">The leaderboard fills in as soon as today’s first session is booked.</p>'}${top.map(([id,n],i)=>`<div class="ldr ${i?'':'gold'}" style="--m:${['#f0c04a','#cfd3d8','#d98b4e'][i]}"><div class="medal">${i?'':'<svg class="crown" viewBox="0 0 24 16"><path d="M2 14 0 3l6 4 6-7 6 7 6-4-2 11z"/></svg>'}${i+1}</div><b>${i?'':'<small>TOP TRAINER</small>'}${esc(TR(id).name)}</b><div class="n">${n}</div></div>`).join('')}</div>`;
   const pets=[];{const seen=new Set();groups.slice(0,2).flatMap(g=>g.list).forEach(x=>{const p=(tvPets&&tvPets.list||[]).find(p=>p.date===x.date&&p.hour===x.hour&&p.trainer===x.trainer);
@@ -557,7 +570,7 @@ app.addEventListener('click',e=>{
     if(id===U.uid&&role!=='admin'){toast('You can’t remove your own admin access.',true);return}
     return act(()=>q(sb.from('profiles').update({role,trainer_id:tr}).eq('id',id)),'Login saved')}
   if(d.id){const s=S.sessions.find(x=>x.id===d.id);if(s&&canEdit(s))return modal(s);const o=visible().find(x=>x.id===d.id);
-    if(o)toast(`That’s ${T(o.trainer).name}’s session with ${C(o.client)?.name||'a client'}. Only ${T(o.trainer).name} or an admin can change it.`);return}
+    if(o)toast(`That’s ${T(o.trainer).name}’s session with ${sName(o)}. Only ${T(o.trainer).name} or an admin can change it.`);return}
   const a=d.act;if(!a)return;
   if(a==='logout'){viewAs=null;return sb.auth.signOut().then(()=>{U=null;V.tab='week';V.filter='all';render()})}
   if(a==='refresh')return act(async()=>{await whoAmI()});
