@@ -136,6 +136,7 @@ td select{padding:5px 8px;border-radius:8px;border:1px solid var(--ln);backgroun
 .cir{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 18px;border-top:1px solid var(--ln)}
 .cir .muted{font-size:13px}
 .pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--sf2);color:var(--mu);white-space:nowrap}
+.pill.k1{background:#d5f3e4;color:#0e3a2b}.pill.k2{background:#dbe5ff;color:#172a62}.pill.k3{background:#f8e6b4;color:#3a2a05}
 .pill.w{background:color-mix(in srgb,var(--warn) 16%,var(--sf));color:var(--warn)}
 /* TV */
 .tv{height:100vh;min-height:620px;background:#14110f;color:#f4eee7;padding:clamp(16px,2vw,40px) clamp(16px,2.4vw,48px);display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:clamp(14px,1.6vw,28px);overflow:hidden}
