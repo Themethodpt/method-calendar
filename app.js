@@ -243,11 +243,11 @@ function clients(){
   const th=([k,l,cl])=>`<th class="${cl}"><button class="sorth ${V.sort.k===k?'on':''}" data-sort="${k}">${l}<i>${V.sort.k===k?(dir>0?'▲':'▼'):'↕'}</i></button></th>`;
   const rt=[['active','Active',nA],['inactive','Inactive',nI]].concat(admin?[['all','All',all.length]]:[]);
   const statusCell=c=>admin?`<button class="btn sm" data-act="toggle" data-c="${c.id}">${c.active?'Active':'Inactive'}</button>`:`<button class="btn sm" data-act="toggle" data-c="${c.id}" title="${c.active?'Move to the Inactive tab':'Move back to the Active tab'}">${c.active?'Make inactive':'Make active'}</button>`;
-  return`<div class="panel"><div class="ph"><div><h2>${admin?'Client roster':'My clients'}</h2><p>${admin?'Tap a column heading to sort by it (tap again to reverse). Move a client to another trainer, to Unassigned, or to inactive.':'Your regular clients. Inactive clients live on the Inactive tab; tap Make active to bring someone back. Tap Pet to add their pet for the gym TV.'}</p></div><span class="sp"></span><input id="q" placeholder="Search clients" value="${esc(V.q)}" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:16px"></div>
+  return`<div class="panel"><div class="ph"><div><h2>${admin?'Client roster':'My clients'}</h2><p>${admin?'Tap a column heading to sort by it (tap again to reverse). Move a client to another trainer, to Unassigned, or to inactive. Tap Edit to change their club.':'Your regular clients. Inactive clients live on the Inactive tab; tap Make active to bring someone back. Tap Pet to add their pet for the gym TV.'}</p></div><span class="sp"></span><input id="q" placeholder="Search clients" value="${esc(V.q)}" style="padding:8px 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);font-size:16px"></div>
   <div class="ph" style="padding-top:0;border:0"><div class="seg">${rt.map(([k,l,n])=>`<button class="${V.roster===k?'on':''}" data-roster="${k}">${l} <em>${n}</em></button>`).join('')}</div></div>
   <div class="scroll"><table class="cltab"><thead><tr>${CLCOLS.map(th).join('')}${admin?'<th></th>':''}</tr></thead><tbody>
   ${list.length?'':`<tr><td colspan="${CLCOLS.length+1}" class="muted" style="padding:18px">${V.roster==='inactive'?'No inactive clients.':'No clients here yet.'}</td></tr>`}
-  ${list.map(c=>`<tr class="${c.active?'':'muted'}"><td>${esc(c.name)}</td><td>${admin?`<select data-move="${c.id}">${opts(c)}</select>`:esc(c.trainer?T(c.trainer).name:'Unassigned')}</td><td>${statusCell(c)}</td><td class="hide-s">${c.bday?parse('2000-'+c.bday).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'<span class="muted">–</span>'}</td><td class="num hide-s">${lifeTotal(c)}</td><td class="num">${wk.filter(s=>s.client===c.id).length}</td><td>${!c.active?'':!noSess(c)?'<span class="pill">Booked</span>':ciOf(c.id)==='away'?'<span class="pill">Out of town</span>':'<span class="pill w">Needs check-in</span>'}</td><td><button class="btn sm" data-pet="${c.id}">${c.pet?esc(c.pet.name):'+ Add pet'}</button></td>${admin?`<td><button class="btn sm" data-editc="${c.id}">Edit</button></td>`:''}</tr>`).join('')}
+  ${list.map(c=>`<tr class="${c.active?'':'muted'}"><td>${esc(c.name)}${admin&&tierOf(lifeTotal(c))?` <span class="pill k${tierOf(lifeTotal(c))}">${CLUBS[tierOf(lifeTotal(c))-1].name}</span>`:''}</td><td>${admin?`<select data-move="${c.id}">${opts(c)}</select>`:esc(c.trainer?T(c.trainer).name:'Unassigned')}</td><td>${statusCell(c)}</td><td class="hide-s">${c.bday?parse('2000-'+c.bday).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'<span class="muted">–</span>'}</td><td class="num hide-s">${lifeTotal(c)}</td><td class="num">${wk.filter(s=>s.client===c.id).length}</td><td>${!c.active?'':!noSess(c)?'<span class="pill">Booked</span>':ciOf(c.id)==='away'?'<span class="pill">Out of town</span>':'<span class="pill w">Needs check-in</span>'}</td><td><button class="btn sm" data-pet="${c.id}">${c.pet?esc(c.pet.name):'+ Add pet'}</button></td>${admin?`<td><button class="btn sm" data-editc="${c.id}">Edit</button></td>`:''}</tr>`).join('')}
   </tbody></table></div>${admin?`<div class="form"><button class="btn pri" data-act="addclient">+ Add client</button></div>`:''}</div>`;
 }
 
@@ -353,19 +353,30 @@ function delOff(b){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again
 function addOff(f){const v=id=>(f.querySelector('#'+id)?.value||'').trim();const a=v('ofs'),z=v('ofe');if(!a||!z)return;if(z<a){toast('The last day can’t be before the first day.',true);return}
   document.querySelector('.ov')?.remove();act(()=>q(sb.from('time_off').insert({trainer_id:f.dataset.t,start_date:a,end_date:z,note:v('ofn')||null})),'Days away saved')}
 function clientModal(c){
-  const ov=document.createElement('div');ov.className='ov';const past=lifeTotal(c)-(c.prior||0);
+  const ov=document.createElement('div');ov.className='ov';const life=lifeTotal(c),past=life-(c.prior||0);
   const bd=c.bday?(+c.bday.slice(0,2))+'/'+(+c.bday.slice(3)):'';
   ov.innerHTML=`<form class="modal" id="ef"><h2>Edit client</h2>
   <div class="fld"><label for="en">Full name</label><input id="en" value="${esc(c.name)}" required></div>
   <div class="two"><div class="fld"><label for="et">Regular trainer</label><select id="et"><option value="">Unassigned</option>${S.trainers.filter(t=>t.active).map(t=>`<option value="${t.id}" ${c.trainer===t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select></div>
   <div class="fld"><label for="eb">Birthday (MM/DD)</label><input id="eb" value="${bd}" placeholder="e.g. 3/14"></div></div>
-  <div class="two"><div class="fld"><label for="el">Lifetime sessions</label><input id="el" type="number" min="0" value="${lifeTotal(c)}"></div>
-  <div class="fld"><label for="es">Status</label><select id="es"><option value="1" ${c.active?'selected':''}>Active</option><option value="0" ${c.active?'':'selected'}>Inactive</option></select></div></div>
+  <div class="two"><div class="fld"><label for="ec">Club</label><select id="ec"><option value="0" ${tierOf(life)?'disabled':''}>No club yet</option>${CLUBS.map((k,i)=>`<option value="${i+1}">${k.name} (${k.at}+)</option>`).join('')}</select></div>
+  <div class="fld"><label for="el">Lifetime sessions</label><input id="el" type="number" min="${past}" value="${life}" required></div></div>
+  <p class="muted" id="eh" aria-live="polite" style="padding:0 20px;font-size:13px;margin:0"></p>
+  <div class="two"><div class="fld"><label for="es">Status</label><select id="es"><option value="1" ${c.active?'selected':''}>Active</option><option value="0" ${c.active?'':'selected'}>Inactive</option></select></div></div>
   ${petFields(c)}
-  <p class="muted" style="padding:0 20px;font-size:13px;margin:6px 0 0">Lifetime sessions sets the club on the TV: ${CLUBS.map(c=>`${c.name} at ${c.at}`).join(', ')}. Inactive clients drop off the trainers’ booking list.</p>
+  <p class="muted" style="padding:0 20px;font-size:13px;margin:6px 0 0">Inactive clients drop off the trainers’ booking list.</p>
   <div class="mf"><span class="sp"></span><button type="button" class="btn" data-m="x">Cancel</button><button class="btn pri">Save</button></div></form>`;
   document.body.appendChild(ov);const $=id=>ov.querySelector('#'+id);
   ov.addEventListener('click',e=>{if(e.target===ov||e.target.dataset.m==='x')ov.remove()});
+  // Club and lifetime sessions move together, since the TV works out the club from the count.
+  // A bump starts the client just past the club's number (sessions from today on are added on top), so the TV never announces a false "100th session".
+  const t0=iso(new Date()),t1=new Date().toISOString().slice(0,10);  // client_totals() counts through the database's (UTC) date
+  const fresh=S.sessions.filter(s=>s.client===c.id&&s.date>=t0&&s.date<=t1).length;
+  const hint=()=>{const L=+$('el').value||0,k=CLUBS[tierOf(L)-1];
+    $('eh').textContent=L===life?'Been here longer than the count shows? Pick their club, or type their real session total.':`After you save: ${L} lifetime sessions, ${k?k.name:'no club yet'}. New sessions keep adding from there.`};
+  $('ec').value=tierOf(life);hint();
+  $('ec').onchange=()=>{const v=+$('ec').value;$('el').value=v===tierOf(life)?life:CLUBS[v-1].at+fresh;hint()};
+  $('el').oninput=()=>{$('ec').value=tierOf(+$('el').value||0);hint()};
   $('ef').onsubmit=async e=>{e.preventDefault();const n=$('en').value.trim();if(!n)return;
     const petp=await readPet($,c);if(!petp)return;
     const L=Math.max(0,+$('el').value||0);
